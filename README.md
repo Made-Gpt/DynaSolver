@@ -90,31 +90,31 @@ Full-rollout relative L2 errors (%) on **RoboCFD-4D Base** (84 test trajectories
 
 | Method | Avg. Vel L2 (%) ↓ | Avg. Pre L2 (%) ↓ | **Mean L2 (%) ↓** | Params | Checkpoint |
 |--------|:-----------------:|:-----------------:|:-----------------:|:------:|------------|
-| UNO | 55.86 | 188.72 | 122.29 | 3.01M | [`uno`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/uno/checkpoint_best_rollout.pt) (11.5 MB) |
-| MWT | 50.08 | 65.19 | 57.64 | 5.49M | [`mwt`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/mwt/checkpoint_best_rollout.pt) (21.0 MB) |
-| GAT | 38.52 | 75.07 | 56.80 | 1.08M | [`gat`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gat/checkpoint_best_rollout.pt) (4.1 MB) |
-| GINO | 33.58 | 80.00 | 56.79 | 27.11M | [`gino`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gino/checkpoint_best_rollout.pt) (103.4 MB) |
-| DPOT | 35.79 | 74.29 | 55.04 | 3.88M | [`dpot`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/dpot/checkpoint_best_rollout.pt) (14.8 MB) |
-| CNO | 34.29 | 70.19 | 52.24 | 9.76M | [`cno`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/cno/checkpoint_best_rollout.pt) (37.3 MB) |
-| GAOT | 32.50 | 69.30 | 50.90 | 11.25M | [`gaot`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gaot/checkpoint_best_rollout.pt) (43.0 MB) |
-| Galerkin-Transformer | 25.68 | 72.36 | 49.02 | 0.32M | [`galerkin_transformer`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/galerkin_transformer/checkpoint_best_rollout.pt) (1.2 MB) |
-| GNOT | 34.40 | 63.02 | 48.71 | 0.55M | [`gnot`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gnot/checkpoint_best_rollout.pt) (2.2 MB) |
-| PhysGTO | 23.57 | 64.40 | 43.98 | 2.41M | [`physgto`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/physgto/checkpoint_best_rollout.pt) (9.2 MB) |
-| FNO | 26.10 | 59.07 | 42.58 | 26.60M | [`fno`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/fno/checkpoint_best_rollout.pt) (101.5 MB) |
-| Transolver | 23.28 | 61.79 | 42.53 | 1.51M | [`transolver`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/transolver/checkpoint_best_rollout.pt) (5.8 MB) |
-| BSMS | 24.17 | 57.35 | 40.76 | 0.58M | [`bsms`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/bsms/checkpoint_best_rollout.pt) (2.2 MB) |
-| GraphViT | 23.66 | 57.05 | 40.36 | 10.75M | [`graphvit`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/graphvit/checkpoint_best_rollout.pt) (41.0 MB) |
-| P3D | 26.41 | 53.27 | 39.84 | 11.24M | [`p3d`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/p3d/checkpoint_best_rollout.pt) (44.0 MB) |
-| DeepONet | 22.64 | 56.86 | 39.75 | 3.50M | [`deeponet`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/deeponet/checkpoint_best_rollout.pt) (13.4 MB) |
-| MSPT | 23.14 | 56.34 | 39.74 | 4.76M | [`mspt`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/mspt/checkpoint_best_rollout.pt) (18.2 MB) |
-| GNS | 23.40 | 53.11 | 38.26 | 2.35M | [`gns`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gns/checkpoint_best_rollout.pt) (9.1 MB) |
-| AB-UPT | 23.00 | 53.44 | 38.22 | 8.79M | [`abupt`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/abupt/checkpoint_best_rollout.pt) (33.6 MB) |
-| MGN | 22.22 | 53.83 | 38.02 | 2.33M | [`mgn`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/mgn/checkpoint_best_rollout.pt) (9.0 MB) |
-| LinearNO | <u>20.81</u> | 55.16 | 37.99 | 3.33M | [`linearno`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/linearno/checkpoint_best_rollout.pt) (12.8 MB) |
-| DilResNet | 22.57 | 49.52 | 36.05 | 2.33M | [`dilresnet`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/dilresnet/checkpoint_best_rollout.pt) (8.9 MB) |
-| U-Net | 21.33 | <u>48.12</u> | <u>34.73</u> | 3.60M | [`unet`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/unet/checkpoint_best_rollout.pt) (13.8 MB) |
+| UNO | 55.86 | 188.72 | 122.29 | 3.01M | [`uno`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/uno/checkpoint_best_rollout.pt)  |
+| MWT | 50.08 | 65.19 | 57.64 | 5.49M | [`mwt`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/mwt/checkpoint_best_rollout.pt)  |
+| GAT | 38.52 | 75.07 | 56.80 | 1.08M | [`gat`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gat/checkpoint_best_rollout.pt)  |
+| GINO | 33.58 | 80.00 | 56.79 | 27.11M | [`gino`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gino/checkpoint_best_rollout.pt)  |
+| DPOT | 35.79 | 74.29 | 55.04 | 3.88M | [`dpot`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/dpot/checkpoint_best_rollout.pt)  |
+| CNO | 34.29 | 70.19 | 52.24 | 9.76M | [`cno`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/cno/checkpoint_best_rollout.pt)  |
+| GAOT | 32.50 | 69.30 | 50.90 | 11.25M | [`gaot`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gaot/checkpoint_best_rollout.pt)  |
+| Galerkin-Transformer | 25.68 | 72.36 | 49.02 | 0.32M | [`galerkin_transformer`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/galerkin_transformer/checkpoint_best_rollout.pt)  |
+| GNOT | 34.40 | 63.02 | 48.71 | 0.55M | [`gnot`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gnot/checkpoint_best_rollout.pt)  |
+| PhysGTO | 23.57 | 64.40 | 43.98 | 2.41M | [`physgto`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/physgto/checkpoint_best_rollout.pt)  |
+| FNO | 26.10 | 59.07 | 42.58 | 26.60M | [`fno`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/fno/checkpoint_best_rollout.pt)  |
+| Transolver | 23.28 | 61.79 | 42.53 | 1.51M | [`transolver`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/transolver/checkpoint_best_rollout.pt)  |
+| BSMS | 24.17 | 57.35 | 40.76 | 0.58M | [`bsms`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/bsms/checkpoint_best_rollout.pt)  |
+| GraphViT | 23.66 | 57.05 | 40.36 | 10.75M | [`graphvit`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/graphvit/checkpoint_best_rollout.pt)  |
+| P3D | 26.41 | 53.27 | 39.84 | 11.24M | [`p3d`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/p3d/checkpoint_best_rollout.pt)  |
+| DeepONet | 22.64 | 56.86 | 39.75 | 3.50M | [`deeponet`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/deeponet/checkpoint_best_rollout.pt)  |
+| MSPT | 23.14 | 56.34 | 39.74 | 4.76M | [`mspt`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/mspt/checkpoint_best_rollout.pt)  |
+| GNS | 23.40 | 53.11 | 38.26 | 2.35M | [`gns`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gns/checkpoint_best_rollout.pt)  |
+| AB-UPT | 23.00 | 53.44 | 38.22 | 8.79M | [`abupt`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/abupt/checkpoint_best_rollout.pt)  |
+| MGN | 22.22 | 53.83 | 38.02 | 2.33M | [`mgn`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/mgn/checkpoint_best_rollout.pt)  |
+| LinearNO | <u>20.81</u> | 55.16 | 37.99 | 3.33M | [`linearno`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/linearno/checkpoint_best_rollout.pt)  |
+| DilResNet | 22.57 | 49.52 | 36.05 | 2.33M | [`dilresnet`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/dilresnet/checkpoint_best_rollout.pt)  |
+| U-Net | 21.33 | <u>48.12</u> | <u>34.73</u> | 3.60M | [`unet`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/unet/checkpoint_best_rollout.pt)  |
 | Persistence *(ref.)* | *23.09* | *59.09* | *41.09* | — | — |
-| **DynaSolver (Ours)** | **18.20** | **43.33** | **30.76** | **8.62M** | [`dynasolver`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/dynasolver/checkpoint_best_rollout.pt) (33.0 MB) |
+| **DynaSolver (Ours)** | **18.20** | **43.33** | **30.76** | **8.62M** | [`dynasolver`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/dynasolver/checkpoint_best_rollout.pt)  |
 
 ---
 
@@ -173,10 +173,10 @@ Download checkpoints from [Dynasolver_Baselines](https://modelscope.ai/models/Ma
 # List all available checkpoints
 python scripts/download_checkpoints.py --list
 
-# Download DynaSolver (33.0 MB)
+# Download DynaSolver
 python scripts/download_checkpoints.py --model dynasolver --out-dir "${DATA_DIR}/checkpoints"
 
-# Download specific baselines or all 24 checkpoints (594 MB total)
+# Download specific baselines or all 24 checkpoints
 python scripts/download_checkpoints.py --model unet dilresnet linearno mgn --out-dir "${DATA_DIR}/checkpoints"
 python scripts/download_checkpoints.py --all --out-dir "${DATA_DIR}/checkpoints"
 ```
