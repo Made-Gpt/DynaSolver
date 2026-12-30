@@ -1,11 +1,2 @@
-"""Model package.
-
-Primary architecture: ``TemporalTransolver`` (config name). Alias ``DynaSolver``
-is registered in ``model_factory``.
-"""
-
-__all__ = [
-    "DynamicTransolver",
-    "TemporalTransolver",
-    "Transolver",
-]
+from models.TemporalTransolver import Model as DynaSolver, Model as TemporalTransolver
+__all__ = ['DynaSolver', 'TemporalTransolver']

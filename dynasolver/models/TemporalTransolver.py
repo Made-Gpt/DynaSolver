@@ -15,7 +15,7 @@ from layers.Temporal_Physics_Block import (
     HistSpatialCache,
     TemporalPhysicsBlock,
 )
-from models.Transolver import MLP
+from layers.MLP import MLP
 
 _VALID_LONG_PLACEMENTS = frozenset({"none", "per_layer", "mid_after_layer4", "last_layer"})
 _ACT = {"gelu": nn.GELU, "relu": nn.ReLU, "silu": nn.SiLU}

@@ -50,7 +50,7 @@ DYNASOLVER_PKG = Path(__file__).resolve().parents[3] / "dynasolver"
 if str(DYNASOLVER_PKG) not in sys.path:
     sys.path.insert(0, str(DYNASOLVER_PKG))
 
-from models.Transolver import MLP  # noqa: E402
+from multibaseline.transolver_backbone import MLP  # noqa: E402
 
 
 BOUNDARY_EDGE_DIM = 10  # offset (3) + distance (1) + normal (3) + wall velocity (3)

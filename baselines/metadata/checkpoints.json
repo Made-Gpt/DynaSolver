@@ -1,12 +1,11 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "modelscope_repo": "Made-QianRui/Dynasolver_Baselines",
   "modelscope_url": "https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines",
   "dataset_repo": "Made-QianRui/RoboCFD-4D",
   "dataset_split": "processed/52_18_34/base (216 train / 68 val / 84 test, 50 frames, 31,824 points)",
-  "description": "Pretrained DynaSolver flagship checkpoint (dynasolver/) and 23 RoboCFD-4D Base baseline checkpoints (baselines/<arm>/). Weights-only plain PyTorch tensors with exact SHA-256 digests.",
   "dynasolver": {
-    "name": "dynasolver_s32",
+    "name": "dynasolver",
     "display_name": "DynaSolver (Ours)",
     "checkpoint_file": "dynasolver/checkpoint_best_rollout.pt",
     "aux_files": [
@@ -41,7 +40,6 @@
       "arm": "abupt",
       "display_name": "AB-UPT",
       "family": "Transformer / Attention",
-      "model_variant": "abupt_volumeonly_control",
       "checkpoint_file": "baselines/abupt/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/abupt/summary.json",
@@ -62,7 +60,6 @@
       "arm": "bsms",
       "display_name": "BSMS",
       "family": "Graph / Mesh",
-      "model_variant": "bsms_persistent_surface",
       "checkpoint_file": "baselines/bsms/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/bsms/summary.json",
@@ -83,7 +80,6 @@
       "arm": "cno",
       "display_name": "CNO",
       "family": "Grid / Conv",
-      "model_variant": "cno_volumeonly_control",
       "checkpoint_file": "baselines/cno/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/cno/summary.json",
@@ -101,14 +97,13 @@
       }
     },
     {
-      "arm": "deeponet_official",
+      "arm": "deeponet",
       "display_name": "DeepONet",
       "family": "Branch-Trunk Operator",
-      "model_variant": "deeponet_official_volumeonly_control",
-      "checkpoint_file": "baselines/deeponet_official/checkpoint_best_rollout.pt",
+      "checkpoint_file": "baselines/deeponet/checkpoint_best_rollout.pt",
       "aux_files": [
-        "baselines/deeponet_official/summary.json",
-        "baselines/deeponet_official/normalizer.json"
+        "baselines/deeponet/summary.json",
+        "baselines/deeponet/normalizer.json"
       ],
       "params": 3498088,
       "size_mb": 13.36,
@@ -125,7 +120,6 @@
       "arm": "dilresnet",
       "display_name": "DilResNet",
       "family": "Grid / Conv",
-      "model_variant": "dilresnet_volumeonly_control",
       "checkpoint_file": "baselines/dilresnet/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/dilresnet/summary.json",
@@ -146,7 +140,6 @@
       "arm": "dpot",
       "display_name": "DPOT",
       "family": "Spectral Operator",
-      "model_variant": "dpot_volumeonly_control",
       "checkpoint_file": "baselines/dpot/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/dpot/summary.json",
@@ -167,7 +160,6 @@
       "arm": "fno",
       "display_name": "FNO",
       "family": "Spectral Operator",
-      "model_variant": "fno_volumeonly_control",
       "checkpoint_file": "baselines/fno/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/fno/summary.json",
@@ -185,14 +177,33 @@
       }
     },
     {
-      "arm": "gaot3d",
+      "arm": "galerkin_transformer",
+      "display_name": "Galerkin-Transformer",
+      "family": "Transformer / Attention",
+      "checkpoint_file": "baselines/galerkin_transformer/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/galerkin_transformer/summary.json",
+        "baselines/galerkin_transformer/normalizer.json"
+      ],
+      "params": 321508,
+      "size_mb": 1.25,
+      "sha256": "5c93247e46c3364e174a703a3506b3235a0d8c505ea32a3eafa26284429d1a0d",
+      "summary": {
+        "best_rollout_epoch": 10,
+        "best_validation_rollout_balanced": 0.4952962591278168,
+        "test_avg_vel_rel_l2_pct": 25.68,
+        "test_avg_pre_rel_l2_pct": 72.36,
+        "test_mean_rel_l2_pct": 49.02
+      }
+    },
+    {
+      "arm": "gaot",
       "display_name": "GAOT",
       "family": "Transformer / Attention",
-      "model_variant": "gaot3d_volumeonly_control",
-      "checkpoint_file": "baselines/gaot3d/checkpoint_best_rollout.pt",
+      "checkpoint_file": "baselines/gaot/checkpoint_best_rollout.pt",
       "aux_files": [
-        "baselines/gaot3d/summary.json",
-        "baselines/gaot3d/normalizer.json"
+        "baselines/gaot/summary.json",
+        "baselines/gaot/normalizer.json"
       ],
       "params": 11247364,
       "size_mb": 42.95,
@@ -209,7 +220,6 @@
       "arm": "gat",
       "display_name": "GAT",
       "family": "Graph / Mesh",
-      "model_variant": "gat_volumeonly_control",
       "checkpoint_file": "baselines/gat/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/gat/summary.json",
@@ -230,7 +240,6 @@
       "arm": "gino",
       "display_name": "GINO",
       "family": "Spectral / Graph Operator",
-      "model_variant": "gino_volumeonly_control",
       "checkpoint_file": "baselines/gino/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/gino/summary.json",
@@ -248,31 +257,9 @@
       }
     },
     {
-      "arm": "gk_transformer",
-      "display_name": "Galerkin-Transformer",
-      "family": "Transformer / Attention",
-      "model_variant": "gk_transformer_persistent_surface",
-      "checkpoint_file": "baselines/gk_transformer/checkpoint_best_rollout.pt",
-      "aux_files": [
-        "baselines/gk_transformer/summary.json",
-        "baselines/gk_transformer/normalizer.json"
-      ],
-      "params": 321508,
-      "size_mb": 1.25,
-      "sha256": "5c93247e46c3364e174a703a3506b3235a0d8c505ea32a3eafa26284429d1a0d",
-      "summary": {
-        "best_rollout_epoch": 10,
-        "best_validation_rollout_balanced": 0.4952962591278168,
-        "test_avg_vel_rel_l2_pct": 25.68,
-        "test_avg_pre_rel_l2_pct": 72.36,
-        "test_mean_rel_l2_pct": 49.02
-      }
-    },
-    {
       "arm": "gnot",
       "display_name": "GNOT",
       "family": "Transformer / Attention",
-      "model_variant": "gnot_volumeonly_control",
       "checkpoint_file": "baselines/gnot/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/gnot/summary.json",
@@ -290,14 +277,13 @@
       }
     },
     {
-      "arm": "gns_radius",
+      "arm": "gns",
       "display_name": "GNS",
       "family": "Graph / Mesh",
-      "model_variant": "gns_radius_persistent_surface",
-      "checkpoint_file": "baselines/gns_radius/checkpoint_best_rollout.pt",
+      "checkpoint_file": "baselines/gns/checkpoint_best_rollout.pt",
       "aux_files": [
-        "baselines/gns_radius/summary.json",
-        "baselines/gns_radius/normalizer.json"
+        "baselines/gns/summary.json",
+        "baselines/gns/normalizer.json"
       ],
       "params": 2352260,
       "size_mb": 9.05,
@@ -314,7 +300,6 @@
       "arm": "graphvit",
       "display_name": "GraphViT",
       "family": "Graph / Mesh",
-      "model_variant": "graphvit_volumeonly_control",
       "checkpoint_file": "baselines/graphvit/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/graphvit/summary.json",
@@ -335,7 +320,6 @@
       "arm": "linearno",
       "display_name": "LinearNO",
       "family": "Transformer / Attention",
-      "model_variant": "linearno_persistent_surface",
       "checkpoint_file": "baselines/linearno/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/linearno/summary.json",
@@ -353,14 +337,13 @@
       }
     },
     {
-      "arm": "mgn_radius",
+      "arm": "mgn",
       "display_name": "MGN",
       "family": "Graph / Mesh",
-      "model_variant": "mgn_radius_persistent_surface",
-      "checkpoint_file": "baselines/mgn_radius/checkpoint_best_rollout.pt",
+      "checkpoint_file": "baselines/mgn/checkpoint_best_rollout.pt",
       "aux_files": [
-        "baselines/mgn_radius/summary.json",
-        "baselines/mgn_radius/normalizer.json"
+        "baselines/mgn/summary.json",
+        "baselines/mgn/normalizer.json"
       ],
       "params": 2334084,
       "size_mb": 8.98,
@@ -377,7 +360,6 @@
       "arm": "mspt",
       "display_name": "MSPT",
       "family": "Transformer / Attention",
-      "model_variant": "mspt_persistent_surface",
       "checkpoint_file": "baselines/mspt/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/mspt/summary.json",
@@ -398,7 +380,6 @@
       "arm": "mwt",
       "display_name": "MWT",
       "family": "Spectral Operator",
-      "model_variant": "mwt_volumeonly_control",
       "checkpoint_file": "baselines/mwt/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/mwt/summary.json",
@@ -419,7 +400,6 @@
       "arm": "p3d",
       "display_name": "P3D",
       "family": "Grid / Conv",
-      "model_variant": "p3d_volumeonly_control",
       "checkpoint_file": "baselines/p3d/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/p3d/summary.json",
@@ -440,7 +420,6 @@
       "arm": "physgto",
       "display_name": "PhysGTO",
       "family": "Transformer / Attention",
-      "model_variant": "physgto_persistent_surface",
       "checkpoint_file": "baselines/physgto/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/physgto/summary.json",
@@ -461,7 +440,6 @@
       "arm": "transolver",
       "display_name": "Transolver",
       "family": "Transformer / Attention",
-      "model_variant": "transolver_volumeonly_control",
       "checkpoint_file": "baselines/transolver/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/transolver/summary.json",
@@ -482,7 +460,6 @@
       "arm": "unet",
       "display_name": "U-Net",
       "family": "Grid / Conv",
-      "model_variant": "unet_volumeonly_control",
       "checkpoint_file": "baselines/unet/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/unet/summary.json",
@@ -503,7 +480,6 @@
       "arm": "uno",
       "display_name": "UNO",
       "family": "Spectral Operator",
-      "model_variant": "uno_volumeonly_control",
       "checkpoint_file": "baselines/uno/checkpoint_best_rollout.pt",
       "aux_files": [
         "baselines/uno/summary.json",

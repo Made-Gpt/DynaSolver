@@ -11,13 +11,13 @@ Examples:
     python scripts/download_checkpoints.py --list
 
     # Download only the flagship DynaSolver checkpoint (33.0 MB)
-    python scripts/download_checkpoints.py --model dynasolver --verify --out-dir "$DYNASOLVER_DATA/checkpoints"
+    python scripts/download_checkpoints.py --model dynasolver --verify --out-dir "$DATA_DIR/checkpoints"
 
     # Download selected baselines
-    python scripts/download_checkpoints.py --model unet dilresnet linearno fno --verify --out-dir "$DYNASOLVER_DATA/checkpoints"
+    python scripts/download_checkpoints.py --model unet dilresnet linearno fno --verify --out-dir "$DATA_DIR/checkpoints"
 
     # Download everything (DynaSolver + all 23 baselines, ~594 MB) and verify SHA-256
-    python scripts/download_checkpoints.py --all --verify --out-dir "$DYNASOLVER_DATA/checkpoints"
+    python scripts/download_checkpoints.py --all --verify --out-dir "$DATA_DIR/checkpoints"
 """
 
 from __future__ import annotations
@@ -120,8 +120,8 @@ def main() -> int:
     parser.add_argument(
         "--out-dir",
         type=Path,
-        default=Path(os.environ.get("DYNASOLVER_DATA", "data")) / "checkpoints",
-        help="Destination directory (default: $DYNASOLVER_DATA/checkpoints).",
+        default=Path(os.environ.get("DATA_DIR", "data")) / "checkpoints",
+        help="Destination directory (default: $DATA_DIR/checkpoints).",
     )
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT, help=f"ModelScope endpoint (default: {DEFAULT_ENDPOINT}).")
     args = parser.parse_args()
@@ -141,7 +141,7 @@ def main() -> int:
                 f"{item['params']/1e6:6.2f}M  {item['size_mb']:6.2f} MB  {item['checkpoint_file']}"
             )
         total = ds["size_mb"] + catalog["total_baseline_size_mb"]
-        print(f"\nTotal: 1 flagship + {len(all_arms)} baselines ({total:.2f} MB, weights-only plain PyTorch tensors)")
+        print(f"\nTotal: 1 flagship + {len(all_arms)} baselines ({total:.2f} MB, 24 checkpoints)")
         return 0
 
     selected = valid_names if args.all else (args.model or [])

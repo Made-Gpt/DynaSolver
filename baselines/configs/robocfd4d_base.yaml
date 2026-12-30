@@ -1,0 +1,108 @@
+# Official RoboCFD-4D Base configuration registry for all 23 learned baselines
+dataset:
+  split: processed/52_18_34/base
+  grid: [52, 18, 34]
+  points: 31824
+  frames: 50
+  train_trajectories: 216
+  val_trajectories: 68
+  test_trajectories: 84
+
+training:
+  epochs: 200
+  batch_size: 4
+  seed: 17
+
+baselines:
+  abupt:
+    script: scripts/baselines/abupt.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/abupt/checkpoint_best_rollout.pt
+  bsms:
+    script: scripts/baselines/bsms.sh
+    trainer: baselines/scripts/train_surface_point_persistent.py
+    checkpoint: baselines/bsms/checkpoint_best_rollout.pt
+  cno:
+    script: scripts/baselines/cno.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/cno/checkpoint_best_rollout.pt
+  deeponet:
+    script: scripts/baselines/deeponet.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/deeponet/checkpoint_best_rollout.pt
+  dilresnet:
+    script: scripts/baselines/dilresnet.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/dilresnet/checkpoint_best_rollout.pt
+  dpot:
+    script: scripts/baselines/dpot.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/dpot/checkpoint_best_rollout.pt
+  fno:
+    script: scripts/baselines/fno.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/fno/checkpoint_best_rollout.pt
+  galerkin_transformer:
+    script: scripts/baselines/galerkin_transformer.sh
+    trainer: baselines/scripts/train_surface_point_persistent.py
+    checkpoint: baselines/galerkin_transformer/checkpoint_best_rollout.pt
+  gaot:
+    script: scripts/baselines/gaot.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/gaot/checkpoint_best_rollout.pt
+  gat:
+    script: scripts/baselines/gat.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/gat/checkpoint_best_rollout.pt
+  gino:
+    script: scripts/baselines/gino.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/gino/checkpoint_best_rollout.pt
+  gnot:
+    script: scripts/baselines/gnot.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/gnot/checkpoint_best_rollout.pt
+  gns:
+    script: scripts/baselines/gns.sh
+    trainer: baselines/scripts/train_dynamic_graph_persistent.py
+    checkpoint: baselines/gns/checkpoint_best_rollout.pt
+  graphvit:
+    script: scripts/baselines/graphvit.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/graphvit/checkpoint_best_rollout.pt
+  linearno:
+    script: scripts/baselines/linearno.sh
+    trainer: baselines/scripts/train_official_lno_mspt_persistent.py
+    checkpoint: baselines/linearno/checkpoint_best_rollout.pt
+  mgn:
+    script: scripts/baselines/mgn.sh
+    trainer: baselines/scripts/train_dynamic_graph_persistent.py
+    checkpoint: baselines/mgn/checkpoint_best_rollout.pt
+  mspt:
+    script: scripts/baselines/mspt.sh
+    trainer: baselines/scripts/train_official_lno_mspt_persistent.py
+    checkpoint: baselines/mspt/checkpoint_best_rollout.pt
+  mwt:
+    script: scripts/baselines/mwt.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/mwt/checkpoint_best_rollout.pt
+  p3d:
+    script: scripts/baselines/p3d.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/p3d/checkpoint_best_rollout.pt
+  physgto:
+    script: scripts/baselines/physgto.sh
+    trainer: baselines/scripts/train_official_physgto_persistent.py
+    checkpoint: baselines/physgto/checkpoint_best_rollout.pt
+  transolver:
+    script: scripts/baselines/transolver.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/transolver/checkpoint_best_rollout.pt
+  unet:
+    script: scripts/baselines/unet.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/unet/checkpoint_best_rollout.pt
+  uno:
+    script: scripts/baselines/uno.sh
+    trainer: baselines/scripts/train_official_query_volumeonly.py
+    checkpoint: baselines/uno/checkpoint_best_rollout.pt

@@ -52,11 +52,11 @@ DYNASOLVER_PKG = Path(__file__).resolve().parents[2] / "dynasolver"
 
 def build_graph_model(args):
     """Return either our lightweight kNN surrogate or the radius MGN/GNS model."""
-    if args.variant not in ("mgn_radius", "gns_radius"):
+    if args.variant not in ("mgn", "gns"):
         return DynamicGraphSurrogate(variant=args.variant, k=args.k)
     if str(DYNASOLVER_PKG) not in sys.path:
         sys.path.insert(0, str(DYNASOLVER_PKG))
-    from models.radius_mgn_gns import build_radius_graph_model  # noqa: E402
+    from multibaseline.radius_mgn_gns import build_radius_graph_model  # noqa: E402
 
     payload = json.loads(args.manifest.read_text(encoding="utf-8"))
     entry = payload["trajectories"][0]
@@ -81,7 +81,7 @@ def build_graph_model(args):
 
 
 def run_sample(model, sample: dict, device: torch.device):
-    if getattr(model, "model_name", None) in ("mgn_radius", "gns_radius"):
+    if getattr(model, "model_name", None) in ("mgn", "gns"):
         return model(
             query_xyz=sample["xyz"].to(device).unsqueeze(0),
             static_fx=sample["static_fx"].to(device).unsqueeze(0),
@@ -98,7 +98,7 @@ def run_sample(model, sample: dict, device: torch.device):
 
 
 def model_supports_batch(model) -> bool:
-    return getattr(model, "model_name", None) in ("mgn_radius", "gns_radius")
+    return getattr(model, "model_name", None) in ("mgn", "gns")
 
 
 def run_batch(model, samples: list[dict], device: torch.device):
@@ -176,7 +176,7 @@ def run_epoch(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--variant", choices=("mgn_knn", "sdf_gns", "mgn_radius", "gns_radius"), required=True
+        "--variant", choices=("mgn_knn", "sdf_gns", "mgn", "gns"), required=True
     )
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--normalizer", type=Path, required=True)
@@ -232,7 +232,7 @@ def main() -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if int(args.history) <= 0:
         # paper-faithful: MeshGraphNet 1 frame, GNS 5 frames
-        args.history = 1 if args.variant == "mgn_radius" else 5
+        args.history = 1 if args.variant == "mgn" else 5
     normalizer = StateNormalizer.from_json(args.normalizer)
     # Final setting has no validation split -> select the best checkpoint on test.
     selection_split = resolve_selection_split(args.manifest)

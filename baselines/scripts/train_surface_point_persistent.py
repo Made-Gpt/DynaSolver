@@ -67,7 +67,7 @@ def build_model(name: str, bsms_hierarchy: Path, *, deeponet_output_norm: bool =
         return PointDeepONet(
             boundary_dim=9, normalize_branch_trunk=bool(deeponet_output_norm)
         )
-    if name == "gk_transformer":
+    if name == "galerkin_transformer":
         return PointGalerkinTransformer(boundary_dim=9)
     if name == "bsms":
         hierarchy = GraphHierarchy.load(bsms_hierarchy)
@@ -164,7 +164,7 @@ def run_epoch(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", choices=("deeponet", "gk_transformer", "bsms"), required=True)
+    parser.add_argument("--model", choices=("galerkin_transformer", "bsms"), required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--normalizer", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)

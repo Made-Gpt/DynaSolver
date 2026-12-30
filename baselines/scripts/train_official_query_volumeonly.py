@@ -48,7 +48,7 @@ from multibaseline.normalization import StateNormalizer  # noqa: E402
 from multibaseline.official_backends import build_official_gino  # noqa: E402
 from multibaseline.dpot_waterlily import build_waterlily_dpot  # noqa: E402
 from multibaseline.transolver_waterlily import build_official_transolver  # noqa: E402
-from multibaseline.deeponet_official_waterlily import (  # noqa: E402
+from multibaseline.deeponet_model import (  # noqa: E402
     build_official_deeponet_waterlily,
 )
 from multibaseline.fno_waterlily import build_official_fno_waterlily  # noqa: E402
@@ -86,7 +86,7 @@ LEGACY_QUERY_FEATURE_DIM = 4 + 1 + 1 + 3
 
 #: Official RealPDEBench DeepONet arms; ``_s4`` is the 4-channel state-only ablation.
 DEEPONET_OFFICIAL_ARMS = (
-    "deeponet_official",      # official: 16 channels, absolute output
+    "deeponet",      # official: 16 channels, absolute output
     "deeponet_official_s4",   # ablation: state-only input
     "deeponet_official_res",  # ablation: documented residual output
 )
@@ -233,7 +233,7 @@ def run_sample(
             x=features.unsqueeze(0),
         )
         return prediction[0]
-    if name == "gaot3d":
+    if name == "gaot":
         prediction = run_gaot_forward(
             model, pos=xyz, features=features, query_pos=xyz
         )
@@ -285,7 +285,7 @@ def run_batch(
     point set), so only ``x`` gets a batch dim.  Samples whose geometry differs
     fall back to per-sample forwards, keeping the result identical either way.
     """
-    if name == "gaot3d":
+    if name == "gaot":
         return run_gaot_forward_batched(
             model,
             pos_list=[s["xyz"].to(device) for s in samples],
@@ -322,7 +322,7 @@ def build_model(name: str, feature_dim: int = QUERY_FEATURE_DIM):
     """Build the official backbone with the query-family feature width."""
     if name == "gino":
         return build_official_gino(in_channels=int(feature_dim), out_channels=4)
-    if name == "gaot3d":
+    if name == "gaot":
         return build_waterlily_gaot3d(
             input_channels=int(feature_dim),
             latent_tokens=(8, 8, 8),
@@ -403,7 +403,7 @@ def build_model(name: str, feature_dim: int = QUERY_FEATURE_DIM):
         return build_official_mwt_waterlily(
             input_channels=int(feature_dim), residual=True
         )
-    if name == "deeponet_official":
+    if name == "deeponet":
         # Official RealPDEBench 3-D CNN DeepONet; branch sees the same 16
         # channels every other arm gets (state + static_fx + node_type).
         return build_official_deeponet_waterlily(input_channels=int(feature_dim))
@@ -484,7 +484,7 @@ def main() -> None:
         "--model",
         choices=(
             "gino",
-            "gaot3d",
+            "gaot",
             "abupt",
             *TRANSOLVER_ARMS,
             *FNO_ARMS,

@@ -10,7 +10,7 @@ from layers.Asymmetric_Cross_Token import AsymmetricSurfaceVolumeCross
 from layers.Block_Causal_Temporal import BlockCausalTemporalAttention
 from layers.Long_Flow_Memory import LongFlowMemoryUpdate, LongMemoryRead
 from layers.Physics_Attention import Physics_Attention_Irregular_Mesh
-from models.Transolver import MLP
+from layers.MLP import MLP
 
 
 _BRANCH_MODES = frozenset(
