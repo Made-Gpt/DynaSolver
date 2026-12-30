@@ -51,11 +51,11 @@ from utils.paper_curve_style import (
     use_times,
 )
 
-RUNS_ROOT = Path(
-    "${DYNASOLVER_DATA}/runs/ablations_mini8_kinematic"
+DEFAULT_RUNS_ROOT = Path(
+    os.path.expandvars("${DYNASOLVER_DATA}/runs/ablations_mini8_kinematic")
 )
-EVAL_ROOT = RUNS_ROOT / "_eval_fulltest48_rollout"
-DEFAULT_OUT = RUNS_ROOT
+DEFAULT_EVAL_ROOT = DEFAULT_RUNS_ROOT / "_eval_fulltest48_rollout"
+DEFAULT_OUT = DEFAULT_RUNS_ROOT
 
 # (eval_arm, display, role) — Gradual mixed = replay-augmented parallel (hero).
 SERIES: tuple[tuple[str, str, str], ...] = (
@@ -70,17 +70,17 @@ KEY_EVERY = 25
 BAND_ALPHA = 0.18
 
 
-def _run_dir_from_eval(arm: str) -> Path:
-    payload = json.loads((EVAL_ROOT / arm / "rollout_vp.json").read_text(encoding="utf-8"))
-    run_dir = Path(str(payload["run_dir"]))
+def _run_dir_from_eval(eval_root: Path, arm: str) -> Path:
+    payload = json.loads((eval_root / arm / "rollout_vp.json").read_text(encoding="utf-8"))
+    run_dir = Path(os.path.expandvars(str(payload["run_dir"])))
     hist = run_dir / "epoch_history.csv"
     if not hist.is_file():
         raise FileNotFoundError(hist)
     return run_dir
 
 
-def _load_curve(arm: str) -> tuple[np.ndarray, np.ndarray]:
-    hist = _run_dir_from_eval(arm) / "epoch_history.csv"
+def _load_curve(eval_root: Path, arm: str) -> tuple[np.ndarray, np.ndarray]:
+    hist = _run_dir_from_eval(eval_root, arm) / "epoch_history.csv"
     rows = list(csv.DictReader(hist.open(encoding="utf-8")))
     xs = np.asarray([int(float(r["epoch"])) for r in rows], dtype=np.int32)
     ys = np.asarray(
@@ -149,10 +149,10 @@ def _key_local_mean(values: np.ndarray, key_i: np.ndarray, window: int) -> np.nd
     return smooth[key_i]
 
 
-def _collect() -> dict[str, dict[str, np.ndarray]]:
+def _collect(eval_root: Path) -> dict[str, dict[str, np.ndarray]]:
     out: dict[str, dict[str, np.ndarray]] = {}
     for arm, label, _role in SERIES:
-        xs, raw = _load_curve(arm)
+        xs, raw = _load_curve(eval_root, arm)
         std_full = _rolling_std(raw, BAND_WINDOW)
         key_i = _key_indices(xs, KEY_EVERY)
         x_key = xs[key_i]
@@ -231,15 +231,23 @@ def _draw_vector(curves: dict, stem: Path) -> None:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--eval-root",
+        type=Path,
+        default=DEFAULT_EVAL_ROOT,
+        help="Directory containing <arm>/rollout_vp.json.",
+    )
     p.add_argument("--out-root", type=Path, default=DEFAULT_OUT)
     return p.parse_args()
 
 
 def main() -> int:
     args = parse_args()
-    curves = _collect()
+    eval_root = Path(os.path.expandvars(str(args.eval_root))).expanduser()
+    out_root = Path(os.path.expandvars(str(args.out_root))).expanduser()
+    curves = _collect(eval_root)
 
-    paper = args.out_root / "figures" / "paper" / "train_replay_strategy"
+    paper = out_root / "figures" / "paper" / "train_replay_strategy"
     labeled_dir = paper / "labeled"
     vector_dir = paper / "vector"
     labeled_dir.mkdir(parents=True, exist_ok=True)

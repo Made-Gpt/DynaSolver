@@ -1,0 +1,540 @@
+{
+  "schema_version": 2,
+  "modelscope_repo": "Made-QianRui/Dynasolver_Baselines",
+  "modelscope_url": "https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines",
+  "dataset_repo": "Made-QianRui/RoboCFD-4D",
+  "dataset_split": "processed/52_18_34/base (216 train / 68 val / 84 test, 50 frames, 31,824 points)",
+  "description": "Pretrained DynaSolver flagship checkpoint and 23 RoboCFD-4D Base baseline checkpoints (best_rollout weights). Verify via SHA-256.",
+  "dynasolver": {
+    "name": "dynasolver_s32",
+    "checkpoint_file": "dynasolver/ours_s32/checkpoint_best_rollout.pt",
+    "aux_files": [
+      "dynasolver/ours_s32/config.snapshot.yaml",
+      "dynasolver/ours_s32/normalizer.json",
+      "dynasolver/ours_s32/run_manifest.json"
+    ],
+    "size_mb": 33.02,
+    "sha256": "63b425741a3e9cf7f0e525fcb6adc4bdce186bd6739ad484b7326e88320e577b",
+    "config": {
+      "model": "TemporalTransolver",
+      "branch_mode": "surface_volume_latent",
+      "slice_num": 32,
+      "window_frames": 4,
+      "points": 31824,
+      "seed": 17,
+      "epochs": 200
+    },
+    "summary": {
+      "best_rollout_epoch": 194,
+      "best_validation_rollout_balanced": 0.3059430760079895,
+      "test_mean_rel_l2_pct": 30.76
+    }
+  },
+  "total_baselines": 23,
+  "total_baseline_size_mb": 1660.1,
+  "checkpoints": [
+    {
+      "arm": "abupt",
+      "checkpoint_file": "final_baselines/abupt/checkpoint_best_rollout.pt",
+      "size_mb": 80.48,
+      "sha256": "5d30fc2bb2e1bf8d1efadc69d2f2d9fa02742685cfa6ec71503a690da6e271c4",
+      "config": {
+        "model": "abupt_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "abupt_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 196,
+        "best_validation_loss": 0.4588492987643914,
+        "best_rollout_epoch": 196,
+        "best_validation_rollout_balanced": 0.3954724804559747,
+        "best_validation_rollout_relative_l2": 0.22942883428074376,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "bsms",
+      "checkpoint_file": "final_baselines/bsms/checkpoint_best_rollout.pt",
+      "size_mb": 6.77,
+      "sha256": "3524d74a16d153ca8d510a06e93482c8f3d15d414fa29751ce3a74be66ae7f03",
+      "config": {
+        "model": "bsms_persistent_surface",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "bsms_persistent_surface",
+        "epochs_completed": 200,
+        "best_epoch": 186,
+        "best_validation_loss": 0.26568653157242494,
+        "best_rollout_epoch": 47,
+        "best_validation_rollout_balanced": 0.42221925955708495,
+        "best_validation_rollout_relative_l2": 0.23375338215005245,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "cno",
+      "checkpoint_file": "final_baselines/cno/checkpoint_best_rollout.pt",
+      "size_mb": 111.68,
+      "sha256": "5fc09d5a02c19e8e576a1a5731562b7e4f4d7aa22788665e6e4a5076630a85b7",
+      "config": {
+        "model": "cno_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "cno_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 175,
+        "best_validation_loss": 0.2894855032340676,
+        "best_rollout_epoch": 139,
+        "best_validation_rollout_balanced": 0.522116645150969,
+        "best_validation_rollout_relative_l2": 0.33958436067843323,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "deeponet_official",
+      "checkpoint_file": "final_baselines/deeponet_official/checkpoint_best_rollout.pt",
+      "size_mb": 40.07,
+      "sha256": "984287197fc19d3904334c4610b0d0c6f2a180ba9483f6dcb3f3c68c99885ec4",
+      "config": {
+        "model": "deeponet_official_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "deeponet_official_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 198,
+        "best_validation_loss": 0.5380222959642937,
+        "best_rollout_epoch": 96,
+        "best_validation_rollout_balanced": 0.4047887879474108,
+        "best_validation_rollout_relative_l2": 0.21620041692332054,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "dilresnet",
+      "checkpoint_file": "final_baselines/dilresnet/checkpoint_best_rollout.pt",
+      "size_mb": 26.75,
+      "sha256": "c2ad7a31b604b5f84ecec874fadee2b616c89d181ca3b5df7edd944dd5a2fdb2",
+      "config": {
+        "model": "dilresnet_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "dilresnet_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 174,
+        "best_validation_loss": 0.2587084373524066,
+        "best_rollout_epoch": 80,
+        "best_validation_rollout_balanced": 0.3664895475138815,
+        "best_validation_rollout_relative_l2": 0.22084406075612303,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "dpot",
+      "checkpoint_file": "final_baselines/dpot/checkpoint_best_rollout.pt",
+      "size_mb": 43.56,
+      "sha256": "43f03ca6d830c1a12f42e747e3a5a18372c160d500ff5cf6517ca41487b8a157",
+      "config": {
+        "model": "dpot_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "dpot_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 38,
+        "best_validation_loss": 0.3835048820076584,
+        "best_rollout_epoch": 4,
+        "best_validation_rollout_balanced": 0.546703590932084,
+        "best_validation_rollout_relative_l2": 0.3345829213020197,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "fno",
+      "checkpoint_file": "final_baselines/fno/checkpoint_best_rollout.pt",
+      "size_mb": 304.51,
+      "sha256": "908604a427955d471360dca068cf8b13fcc0296a724bdde537e2d62357063e99",
+      "config": {
+        "model": "fno_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "fno_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 43,
+        "best_validation_loss": 0.3055352547160145,
+        "best_rollout_epoch": 196,
+        "best_validation_rollout_balanced": 0.42445692161516274,
+        "best_validation_rollout_relative_l2": 0.25476852807664674,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "gaot3d",
+      "checkpoint_file": "final_baselines/gaot3d/checkpoint_best_rollout.pt",
+      "size_mb": 128.87,
+      "sha256": "4e5b411ce2d45a2dc482c5086da2c8a861790167a3e361dc71588ae78f0da7f8",
+      "config": {
+        "model": "gaot3d_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "gaot3d_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 169,
+        "best_validation_loss": 0.49734656124555765,
+        "best_rollout_epoch": 175,
+        "best_validation_rollout_balanced": 0.5313946294630704,
+        "best_validation_rollout_relative_l2": 0.32888118949766854,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "gat",
+      "checkpoint_file": "final_baselines/gat/checkpoint_best_rollout.pt",
+      "size_mb": 12.35,
+      "sha256": "3a334037f522c209ad70bd973211f1deda69d0731e771822d572d30b438049e5",
+      "config": {
+        "model": "gat_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "gat_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 175,
+        "best_validation_loss": 0.3700594365918765,
+        "best_rollout_epoch": 196,
+        "best_validation_rollout_balanced": 0.6034644052636723,
+        "best_validation_rollout_relative_l2": 0.3942307663784057,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "gino",
+      "checkpoint_file": "final_baselines/gino/checkpoint_best_rollout.pt",
+      "size_mb": 310.35,
+      "sha256": "00aeb50e2602f4ef02ba384bf4605916259a07d316ee85a27b6c05ed332c8dc1",
+      "config": {
+        "model": "gino_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "gino_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 157,
+        "best_validation_loss": 0.7584078254676809,
+        "best_rollout_epoch": 96,
+        "best_validation_rollout_balanced": 0.5752118089530363,
+        "best_validation_rollout_relative_l2": 0.3392311840453426,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "gk_transformer",
+      "checkpoint_file": "final_baselines/gk_transformer/checkpoint_best_rollout.pt",
+      "size_mb": 3.77,
+      "sha256": "226c12adbce15f87e20a43771ec4e15279beab109172d5a6ddc9a4bb2150edda",
+      "config": {
+        "model": "gk_transformer_persistent_surface",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "gk_transformer_persistent_surface",
+        "epochs_completed": 200,
+        "best_epoch": 108,
+        "best_validation_loss": 0.3431511975708557,
+        "best_rollout_epoch": 10,
+        "best_validation_rollout_balanced": 0.4952962591278168,
+        "best_validation_rollout_relative_l2": 0.25345715984706585,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "gnot",
+      "checkpoint_file": "final_baselines/gnot/checkpoint_best_rollout.pt",
+      "size_mb": 6.52,
+      "sha256": "97f8471211a272c5360aca4e3052d1392b1a6cceb00b2623fcd13aadca602144",
+      "config": {
+        "model": "gnot_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "gnot_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 186,
+        "best_validation_loss": 0.3154871981649124,
+        "best_rollout_epoch": 138,
+        "best_validation_rollout_balanced": 0.4987689462520568,
+        "best_validation_rollout_relative_l2": 0.3446906491597537,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "gns_radius",
+      "checkpoint_file": "final_baselines/gns_radius/checkpoint_best_rollout.pt",
+      "size_mb": 27.24,
+      "sha256": "7931aeddc889efa801ea657f6114a00fd359bf85e14a9edd7e5c4237140c32a8",
+      "config": {
+        "model": "gns_radius_persistent_surface",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "gns_radius_persistent_surface",
+        "epochs_completed": 200,
+        "best_epoch": 183,
+        "best_validation_loss": 0.19699282237604743,
+        "best_rollout_epoch": 166,
+        "best_validation_rollout_relative_l2": 0.22758292790506787,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "graphvit",
+      "checkpoint_file": "final_baselines/graphvit/checkpoint_best_rollout.pt",
+      "size_mb": 123.17,
+      "sha256": "c9cbafde140b50cb9c547d64dcc18c6c0932191e6d2157ebb3799199313b7afe",
+      "config": {
+        "model": "graphvit_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "graphvit_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 193,
+        "best_validation_loss": 0.3008210995331818,
+        "best_rollout_epoch": 69,
+        "best_validation_rollout_balanced": 0.40542984608055455,
+        "best_validation_rollout_relative_l2": Infinity,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "linearno",
+      "checkpoint_file": "final_baselines/linearno/checkpoint_best_rollout.pt",
+      "size_mb": 38.32,
+      "sha256": "7a7841d4dacac33bcdb43e3c36d8f37da61d07179ab1c34da95c8df543252a58",
+      "config": {
+        "model": "linearno_persistent_surface",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "linearno_persistent_surface",
+        "epochs_completed": 200,
+        "best_epoch": 196,
+        "best_validation_loss": 0.2960835766463148,
+        "best_rollout_epoch": 177,
+        "best_validation_rollout_balanced": 0.38212618610787,
+        "best_validation_rollout_relative_l2": 0.20529441135551998,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "mgn_radius",
+      "checkpoint_file": "final_baselines/mgn_radius/checkpoint_best_rollout.pt",
+      "size_mb": 27.03,
+      "sha256": "a3e34fe713cac6b0f02bbbd9824903971d20171dac50dae14ab4b1a5ad712800",
+      "config": {
+        "model": "mgn_radius_persistent_surface",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "mgn_radius_persistent_surface",
+        "epochs_completed": 200,
+        "best_epoch": 192,
+        "best_validation_loss": 0.2200294334132846,
+        "best_rollout_epoch": 124,
+        "best_validation_rollout_relative_l2": 0.2117762034412335,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "mspt",
+      "checkpoint_file": "final_baselines/mspt/checkpoint_best_rollout.pt",
+      "size_mb": 54.56,
+      "sha256": "0ef59073740441b526358e65e6b02dbc1b4f61eb6479e07f165836e0117d4328",
+      "config": {
+        "model": "mspt_persistent_surface",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "mspt_persistent_surface",
+        "epochs_completed": 200,
+        "best_epoch": 186,
+        "best_validation_loss": 0.2426592546458147,
+        "best_rollout_epoch": 175,
+        "best_validation_rollout_balanced": 0.39047143372426424,
+        "best_validation_rollout_relative_l2": 0.22722567635893565,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "mwt",
+      "checkpoint_file": "final_baselines/mwt/checkpoint_best_rollout.pt",
+      "size_mb": 62.96,
+      "sha256": "5f9c79fffbd91dc6f2820a62bfc9e9f8f25187658ee8cd35ddba9711a5009363",
+      "config": {
+        "model": "mwt_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "mwt_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 58,
+        "best_validation_loss": 0.3016307530891137,
+        "best_rollout_epoch": 39,
+        "best_validation_rollout_balanced": 0.5504610898131941,
+        "best_validation_rollout_relative_l2": 0.44371185164522975,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "p3d",
+      "checkpoint_file": "final_baselines/p3d/checkpoint_best_rollout.pt",
+      "size_mb": 129.97,
+      "sha256": "8fb0434bed5581ba4dbd20c5abae85e07b724935d4fc2d845d3edfc84dd2763c",
+      "config": {
+        "model": "p3d_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "p3d_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 51,
+        "best_validation_loss": 0.29486761171491493,
+        "best_rollout_epoch": 117,
+        "best_validation_rollout_balanced": 0.40144013608766693,
+        "best_validation_rollout_relative_l2": 0.25243064822653694,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "physgto",
+      "checkpoint_file": "final_baselines/physgto/checkpoint_best_rollout.pt",
+      "size_mb": 27.76,
+      "sha256": "544b326678fbdb059cf8c22e7de9d3405344e29d29e8665075106bdce07d5743",
+      "config": {
+        "model": "physgto_persistent_surface",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "physgto_persistent_surface",
+        "epochs_completed": 200,
+        "best_epoch": 151,
+        "best_validation_loss": 0.27525726776449333,
+        "best_rollout_epoch": 192,
+        "best_validation_rollout_relative_l2": 0.2377154864907478,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "transolver",
+      "checkpoint_file": "final_baselines/transolver/checkpoint_best_rollout.pt",
+      "size_mb": 17.46,
+      "sha256": "7cfbddc113461ef9aaf0b0550488831e6b5cad6e1ac0b139406e710940f58d2e",
+      "config": {
+        "model": "transolver_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "transolver_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 183,
+        "best_validation_loss": 0.3049947828734193,
+        "best_rollout_epoch": 82,
+        "best_validation_rollout_balanced": 0.4147758522548346,
+        "best_validation_rollout_relative_l2": 0.22773652821600374,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "unet",
+      "checkpoint_file": "final_baselines/unet/checkpoint_best_rollout.pt",
+      "size_mb": 41.44,
+      "sha256": "cd6ee9d77915a66d5ba0ad653f6d3669b132b8d1f2b5491d61e2889b2d6c475f",
+      "config": {
+        "model": "unet_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "unet_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 199,
+        "best_validation_loss": 0.2246245539077476,
+        "best_rollout_epoch": 158,
+        "best_validation_rollout_balanced": 0.3468189908712566,
+        "best_validation_rollout_relative_l2": 0.2058960536901815,
+        "status": "completed"
+      }
+    },
+    {
+      "arm": "uno",
+      "checkpoint_file": "final_baselines/uno/checkpoint_best_rollout.pt",
+      "size_mb": 34.49,
+      "sha256": "1958af8b65e3b7e1e427c6e4afd6f407d779fdacdb0cfca75db01917213563c3",
+      "config": {
+        "model": "uno_volumeonly_control",
+        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
+        "seed": 17,
+        "epochs": 200
+      },
+      "summary": {
+        "model": "uno_volumeonly_control",
+        "epochs_completed": 200,
+        "best_epoch": 108,
+        "best_validation_loss": 0.35884949890505363,
+        "best_rollout_epoch": 125,
+        "best_validation_rollout_balanced": 1.0130470058023218,
+        "best_validation_rollout_relative_l2": 0.5040220241224461,
+        "status": "completed"
+      }
+    }
+  ]
+}

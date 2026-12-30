@@ -11,12 +11,15 @@ venv/
 .mypy_cache/
 .ruff_cache/
 
-# Local data / runs (never ship)
+# Local data / runs / cloned third-party baseline vendors (never ship)
 data/
 runs/
 logs/
 checkpoints/
 wandb/
+baselines/vendor/
+baselines/outputs/
+thermal_hazard/
 *.h5
 *.hdf5
 *.pt

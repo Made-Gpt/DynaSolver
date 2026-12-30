@@ -1,14 +1,18 @@
 schema_version: 1
-experiment_id: casual_dual_grad_latent_dec_s16_rope_waterlily20_kinematic
-status: variant
+experiment_id: dynasolver_s32_robocfd4d_base
+status: primary
+description: >-
+  Official DynaSolver flagship config (S=32, W=4, dual surface-volume latent
+  operator + RAPT + balanced nondim Rel-L2 loss) on RoboCFD-4D Base
+  (52x18x34 grid, 31,824 points, 50 frames, 216 train / 68 val / 84 test).
 paths:
   code_root: .
   data_root: ${DYNASOLVER_DATA}
-  manifest: ${DYNASOLVER_DATA}/manifests/waterlily20_grid18x18x36_n11664_f30_kinematic_temporal_manifest.json
-  normalizer: ${DYNASOLVER_DATA}/manifests/normalizer.json
+  manifest: ${DYNASOLVER_DATA}/RoboCFD-4D/processed/52_18_34/base/temporal_manifest.json
+  normalizer: ${DYNASOLVER_DATA}/RoboCFD-4D/processed/52_18_34/base/normalizer_train216.json
   production_contract: configs/g1_16wind_legacy_laminar_v0.yaml
   geopt_checkpoint: ${GEOPT_CHECKPOINT}
-  runs_root: ${DYNASOLVER_DATA}/runs/casual_dual_grad_latent_dec_s16_rope_waterlily20_kinematic
+  runs_root: ${DYNASOLVER_DATA}/runs/dynasolver_s32_robocfd4d_base
 model:
   name: TemporalTransolver
   space_dim: 3
@@ -18,7 +22,7 @@ model:
   n_hidden: 256
   n_heads: 8
   n_layers: 8
-  slice_num: 16
+  slice_num: 32
   mlp_ratio: 2
   dropout: 0.0
   act: gelu
@@ -31,7 +35,9 @@ model:
   use_temporal_scale_gate: false
   use_hist_state_embed: true
   use_flash_attn: true
+  use_boundary_feat: true
   branch_mode: surface_volume_latent
+  use_sv_cross: true
   cross_vs_scale_init: 0.0
   share_cross_weights: true
   point_decoder_layers: 2
@@ -40,9 +46,9 @@ model:
   slice_mode: fast
 training:
   initialization: from_scratch
-  points: 11664
+  points: 31824
   subset_seed: 20260829
-  batch_size: 4
+  batch_size: 2
   num_workers: 4
   prefetch_factor: 2
   pin_memory: true
@@ -55,9 +61,12 @@ training:
   max_grad_norm: 1.0
   seeds:
   - 17
-  selection_split: test
-  selection_metric: validation_loss
-  validation_rollout_steps: 29
+  selection_split: validation
+  train_loss_mode: balanced_rel_l2
+  rel_vp_alpha: 1.0
+  rel_vp_beta: 1.0
+  selection_metric: validation_rollout_relative_l2
+  validation_rollout_steps: 49
   validation_rollout_every: 1
   validation_rollout_max_trajs: 0
   detach_memory_each_step: true
@@ -88,22 +97,13 @@ training:
   ar_stream: false
   mixed_clean_pushforward: false
   mixed_parallel_noise: false
-  train_loss_mode: mse
-  channel_loss_weights:
-  - 1.0
-  - 1.0
-  - 1.0
-  - 2.0
 artifacts:
   logs_dir: null
-  run_dir_template: '{stamp}_{initialization}_n{points}'
+  run_dir_template: '{stamp}_{initialization}_n{points}_ours_s32'
   write_history_json: true
   write_experiment_index: true
   link_train_log: true
 claim_boundary:
   notes:
-  - Variant of kinematic-wall primary; only slice_num=16 vs 32
-  - Rollout val uses full test (132), validation_rollout_max_trajs=0
-  - Data: train_kinematic_v1 H5; do not share fluid train_v1 wall channels
-  - MSE channel_loss_weights [1,1,1,2] (u,v,w,p)
-description: 'Config: casual_dual_grad_latent_dec_s16_rope_waterlily20_kinematic'
+  - Official paper Table 2 RoboCFD-4D Base config (23 robots, 368 trajectories = 216 train / 68 val / 84 test, 50 frames)
+  - Balanced nondim Rel-L2 loss (0.5 * Vel_RelL2 + 0.5 * Pre_RelL2) with RAPT replay schedule

@@ -1,5 +1,5 @@
 schema_version: 1
-experiment_id: casual_dual_grad_latent_dec_s32_rope_waterlily20_kinematic
+experiment_id: dynasolver_s16_waterlily20_kinematic_grid18
 status: primary
 paths:
   code_root: .
@@ -8,7 +8,7 @@ paths:
   normalizer: ${DYNASOLVER_DATA}/manifests/normalizer.json
   production_contract: configs/g1_16wind_legacy_laminar_v0.yaml
   geopt_checkpoint: ${GEOPT_CHECKPOINT}
-  runs_root: ${DYNASOLVER_DATA}/runs/casual_dual_grad_latent_dec_s32_rope_waterlily20_kinematic
+  runs_root: ${DYNASOLVER_DATA}/runs/dynasolver_s16_waterlily20_kinematic_grid18
 model:
   name: TemporalTransolver
   space_dim: 3
@@ -18,7 +18,7 @@ model:
   n_hidden: 256
   n_heads: 8
   n_layers: 8
-  slice_num: 32
+  slice_num: 16
   mlp_ratio: 2
   dropout: 0.0
   act: gelu
@@ -88,6 +88,12 @@ training:
   ar_stream: false
   mixed_clean_pushforward: false
   mixed_parallel_noise: false
+  train_loss_mode: mse
+  channel_loss_weights:
+  - 1.0
+  - 1.0
+  - 1.0
+  - 2.0
 artifacts:
   logs_dir: null
   run_dir_template: '{stamp}_{initialization}_n{points}'
@@ -96,8 +102,7 @@ artifacts:
   link_train_log: true
 claim_boundary:
   notes:
-  - Primary waterlily20 run; kinematic wall BC (route B); selection_split=test
-  - Compare against stopped fluid-wall run 20260919_115027 (ours_old_fluid_wall)
-  - Data: train_kinematic_v1 H5; do not share fluid train_v1 wall channels
-  - Rollout val uses full test (132); prior 20260919_151111 used max_trajs=8 only
-description: 'Config: casual_dual_grad_latent_dec_s32_rope_waterlily20_kinematic'
+  - Flagship RoboCFD-4D (WaterLily20 kinematic) config with slice_num=16, window_frames=4, RAPT replay
+  - Rollout evaluation uses full test split (132 trajectories; validation_rollout_max_trajs=0)
+  - Channel loss weights [1, 1, 1, 2] for (u, v, w, p)
+description: 'DynaSolver flagship config (S=16, W=4, dual surface-volume latent operator + RAPT) on RoboCFD-4D'

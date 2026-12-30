@@ -21,13 +21,76 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _synthetic_contract() -> dict:
+    return {
+        "schema_version": 1,
+        "experiment_id": "h1_g1_dynamic_v0",
+        "physics": {
+            "inflow_velocity_m_per_s": [1.3009608, 0.0, 0.0],
+            "inflow_speed_m_per_s": 1.3009608,
+            "inflow_direction": [1.0, 0.0, 0.0],
+            "kinematic_viscosity_m2_per_s": 1.5e-5,
+            "density_kg_per_m3": 1.225,
+            "pressure_kind": "kinematic",
+        },
+        "model_contract": {
+            "speed_normalization_m_per_s": 8.0,
+            "formal_state_channels": ["Ux", "Uy", "Uz", "p_kinematic", "k", "omega"],
+        },
+        "formal_dataset": {
+            "solver": "kOmegaSST_URANS",
+            "required_trajectory_count": 12,
+            "split_counts": {"train": 8, "validation": 2, "test": 2},
+            "per_robot_split_counts": {"train": 4, "validation": 1, "test": 1},
+            "trajectories": [
+                {"id": "h1_train_c085_a090", "robot": "H1", "split": "train", "cadence_scale": 0.85, "amplitude_scale": 0.90},
+                {"id": "h1_train_c085_a110", "robot": "H1", "split": "train", "cadence_scale": 0.85, "amplitude_scale": 1.10},
+                {"id": "h1_train_c100_a090", "robot": "H1", "split": "train", "cadence_scale": 1.00, "amplitude_scale": 0.90},
+                {"id": "h1_train_c100_a110", "robot": "H1", "split": "train", "cadence_scale": 1.00, "amplitude_scale": 1.10},
+                {"id": "h1_validation_c110_a100", "robot": "H1", "split": "validation", "cadence_scale": 1.10, "amplitude_scale": 1.00},
+                {"id": "h1_test_c120_a115", "robot": "H1", "split": "test", "cadence_scale": 1.20, "amplitude_scale": 1.15},
+                {"id": "g1_train_c085_a090", "robot": "G1", "split": "train", "cadence_scale": 0.85, "amplitude_scale": 0.90},
+                {"id": "g1_train_c085_a110", "robot": "G1", "split": "train", "cadence_scale": 0.85, "amplitude_scale": 1.10},
+                {"id": "g1_train_c100_a090", "robot": "G1", "split": "train", "cadence_scale": 1.00, "amplitude_scale": 0.90},
+                {"id": "g1_train_c100_a110", "robot": "G1", "split": "train", "cadence_scale": 1.00, "amplitude_scale": 1.10},
+                {"id": "g1_validation_c110_a100", "robot": "G1", "split": "validation", "cadence_scale": 1.10, "amplitude_scale": 1.00},
+                {"id": "g1_test_c120_a115", "robot": "G1", "split": "test", "cadence_scale": 1.20, "amplitude_scale": 1.15},
+            ],
+        },
+        "cfd_gates": {
+            "pose_spacing": {
+                "candidate_s": 0.002,
+                "reference_s": 0.001,
+                "fallback_s": 0.001,
+            },
+            "interval_required_gates": [
+                "topology",
+                "remap",
+                "geometric_conservation_law",
+                "continuity",
+                "courant",
+                "force",
+                "moment",
+                "finite_values",
+                "provenance_hash_chain",
+            ],
+        },
+        "point_bank": {
+            "full_point_count": 12,
+        },
+        "export": {
+            "normalization": {
+                "reference_length_m": 1.0,
+            },
+        },
+    }
+
+
 class DynamicProductionContractTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary_directory.name)
-        source_contract = Path(__file__).resolve().parents[1] / "configs/h1_g1_dynamic_v0.yaml"
-        self.contract = yaml.safe_load(source_contract.read_text(encoding="utf-8"))
-        self.contract["point_bank"]["full_point_count"] = 12
+        self.contract = _synthetic_contract()
         self.contract_path = self.root / "contract.yaml"
         self.contract_path.write_text(yaml.safe_dump(self.contract), encoding="utf-8")
 

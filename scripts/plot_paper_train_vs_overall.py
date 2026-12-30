@@ -45,10 +45,12 @@ from utils.paper_curve_style import (
     use_times,
 )
 
-DEFAULT_ROOT = Path(os.path.expandvars('${DYNASOLVER_DATA}/runs/compare/comprehensive_waterlily20/methods_kinematic'))
-BASELINE_RUNS = Path(
-    "${DYNASOLVER_DATA}/external_baselines/"
-    "waterlily20_grid18x18x36_train_v1/runs/final_baselines"
+DEFAULT_ROOT = Path(os.path.expandvars("${DYNASOLVER_DATA}/runs/compare/comprehensive_waterlily20/methods_kinematic"))
+DEFAULT_BASELINE_RUNS = Path(
+    os.path.expandvars(
+        "${DYNASOLVER_DATA}/external_baselines/"
+        "waterlily20_grid18x18x36_train_v1/runs/final_baselines"
+    )
 )
 
 # Ours = s16 + loss [1,1,1,2] (hero). Persistence = horizontal reference (no train wall).
@@ -84,10 +86,10 @@ METHODS: tuple[tuple[str, str, str | None], ...] = (
     (REF, "Persistence", None),
 )
 
-OURS_TRAIN_CSV = Path(
-    "${DYNASOLVER_DATA}/runs/"
-    "ablations_loss_s16_kinematic/mse_ch_w1122/"
-    "20260923_061942_from_scratch_n11664/seed_17/epoch_history.csv"
+DEFAULT_OURS_TRAIN_CSV = Path(
+    os.path.expandvars(
+        "${DYNASOLVER_DATA}/runs/dynasolver_s16_kinematic/seed_17/epoch_history.csv"
+    )
 )
 
 # Headerless MGN CSV column layout (matches dsb trainers).
@@ -123,8 +125,8 @@ def _load_overall_pct(root: Path, name: str) -> float:
     return 100.0 * float(payload["average"]["relative_l2_all"])
 
 
-def _read_baseline_rows(arm: str) -> list[dict[str, str]]:
-    csvp = BASELINE_RUNS / arm / "epoch_history.csv"
+def _read_baseline_rows(baseline_runs: Path, arm: str) -> list[dict[str, str]]:
+    csvp = baseline_runs / arm / "epoch_history.csv"
     text = csvp.read_text(encoding="utf-8").splitlines()
     if not text:
         raise FileNotFoundError(csvp)
@@ -141,14 +143,20 @@ def _read_baseline_rows(arm: str) -> list[dict[str, str]]:
     return rows
 
 
-def _train_wall_hours(eval_name: str, train_arm: str | None) -> float | None:
+def _train_wall_hours(
+    eval_name: str,
+    train_arm: str | None,
+    *,
+    baseline_runs: Path,
+    ours_train_csv: Path,
+) -> float | None:
     if eval_name == REF:
         return None
     if eval_name == HERO:
-        rows = list(csv.DictReader(OURS_TRAIN_CSV.open(encoding="utf-8")))
+        rows = list(csv.DictReader(ours_train_csv.open(encoding="utf-8")))
         return sum(float(r["train_wall_s"]) for r in rows) / 3600.0
     assert train_arm is not None
-    rows = _read_baseline_rows(train_arm)
+    rows = _read_baseline_rows(baseline_runs, train_arm)
     total = sum(
         float(r["train_seconds"]) for r in rows if r.get("train_seconds") not in (None, "")
     )
@@ -158,11 +166,16 @@ def _train_wall_hours(eval_name: str, train_arm: str | None) -> float | None:
     return total / 3600.0
 
 
-def _collect(root: Path) -> list[dict]:
+def _collect(root: Path, *, baseline_runs: Path, ours_train_csv: Path) -> list[dict]:
     points: list[dict] = []
     for eval_name, label, train_arm in METHODS:
         overall = _load_overall_pct(root, eval_name)
-        hours = _train_wall_hours(eval_name, train_arm)
+        hours = _train_wall_hours(
+            eval_name,
+            train_arm,
+            baseline_runs=baseline_runs,
+            ours_train_csv=ours_train_csv,
+        )
         points.append(
             {
                 "eval": eval_name,
@@ -277,13 +290,27 @@ def _draw_vector(points: list[dict], stem: Path) -> None:
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    p.add_argument(
+        "--baseline-runs",
+        type=Path,
+        default=DEFAULT_BASELINE_RUNS,
+        help="Directory containing <arm>/epoch_history.csv for baselines.",
+    )
+    p.add_argument(
+        "--ours-train-csv",
+        type=Path,
+        default=DEFAULT_OURS_TRAIN_CSV,
+        help="Path to DynaSolver epoch_history.csv.",
+    )
     return p.parse_args()
 
 
 def main() -> int:
     args = parse_args()
-    root = args.root
-    points = _collect(root)
+    root = Path(os.path.expandvars(str(args.root))).expanduser()
+    baseline_runs = Path(os.path.expandvars(str(args.baseline_runs))).expanduser()
+    ours_train_csv = Path(os.path.expandvars(str(args.ours_train_csv))).expanduser()
+    points = _collect(root, baseline_runs=baseline_runs, ours_train_csv=ours_train_csv)
     for pt in points:
         h = "—" if pt["hours"] is None else f"{pt['hours']:.2f}h"
         print(f"  {pt['label']:16s}  train={h:>8s}  overall={pt['overall']:.2f}%", flush=True)

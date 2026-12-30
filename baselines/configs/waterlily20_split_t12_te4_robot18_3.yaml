@@ -1,0 +1,60 @@
+# Final experiment split for the 20-robot WaterLily 16-wind dataset.
+#
+# Wind level: every *training* robot keeps 12 winds for train and 4 for test.
+# Robot level: Aliengo / Solo / H1 2 are held out entirely (test robots).
+#
+# NOTE ON COUNTS: the robot list handed over ("Booster T1 ... Spot") has 20
+# entries and already contains Aliengo + H1 2 but *not* Solo.  Adding Solo as
+# the user asked gives 21 robots -> 18 train / 3 test, which is one more train
+# robot than the "17 / 3" stated earlier.  Flip `drop_from_train` below if one
+# of these 18 must leave the training set.
+schema_version: 1
+split_id: waterlily20_t12_te4_robot18_3
+
+winds:
+  train:
+    - u2_yaw_m20
+    - u2_yaw_p0
+    - u3_yaw_m10
+    - u3_yaw_p10
+    - u4_yaw_m20
+    - u4_yaw_p20
+    - u6_yaw_m20
+    - u6_yaw_p20
+    - u7_yaw_m10
+    - u7_yaw_p10
+    - u8_yaw_p0
+    - u8_yaw_p20
+  test:
+    - u2_yaw_p20
+    - u4_yaw_p0
+    - u6_yaw_p0
+    - u8_yaw_m20
+
+robots:
+  train:
+    - booster_t1
+    - ergocub
+    - g1
+    - h1
+    - jvrc
+    - talos
+    - bolt
+    - cassie
+    - a1
+    - anymal_b
+    - anymal_d
+    - b1
+    - b2
+    - go1
+    - go2
+    - laikago
+    - mini_cheetah
+    - spot
+  test:
+    - aliengo
+    - solo
+    - h1_2
+
+# Set to a robot name (e.g. "spot") to force the earlier 17 / 3 reading.
+drop_from_train: null

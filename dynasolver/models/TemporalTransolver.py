@@ -161,6 +161,8 @@ class Model(nn.Module):
         self.branch_mode = str(getattr(args, "branch_mode", "unified"))
         self.cross_vs_scale_init = float(getattr(args, "cross_vs_scale_init", 0.0))
         self.share_cross_weights = bool(getattr(args, "share_cross_weights", False))
+        # Default True preserves prior behavior; False = S/V dual tokens without cross.
+        self.use_sv_cross = bool(getattr(args, "use_sv_cross", True))
         self.point_decoder_layers = int(getattr(args, "point_decoder_layers", 0))
         if self.point_decoder_layers < 0:
             raise ValueError(
@@ -224,6 +226,7 @@ class Model(nn.Module):
                     branch_mode=self.branch_mode,
                     cross_vs_scale_init=self.cross_vs_scale_init,
                     share_cross_weights=self.share_cross_weights,
+                    use_sv_cross=self.use_sv_cross,
                 )
                 for layer_idx in range(n_layers)
             ]
@@ -367,6 +370,8 @@ class Model(nn.Module):
             raise RuntimeError(f"{self.branch_mode} requires surface_mask")
         if needs_surface and cross_step_cache is not None:
             raise RuntimeError(f"{self.branch_mode} incompatible with cross_step_cache")
+        if self.branch_mode == "unified_latent" and cross_step_cache is not None:
+            raise RuntimeError("unified_latent incompatible with cross_step_cache")
 
         if self.use_long_memory and memory_prev is None:
             memory_prev = self.init_memory(batch, query_xyz.device, query_xyz.dtype)
@@ -391,6 +396,14 @@ class Model(nn.Module):
             )
         hidden_win = torch.stack(hidden_frames, dim=1)
 
+        if self.branch_mode == "unified_latent":
+            return self._forward_window_unified_latent(
+                hidden_win=hidden_win,
+                state=state,
+                memory_prev=memory_prev,
+                trainable_chunk=trainable_chunk,
+                parallel_causal_tf=parallel_causal_tf,
+            )
         if self.branch_mode == "surface_volume_latent":
             return self._forward_window_sv_latent(
                 hidden_win=hidden_win,
@@ -458,6 +471,57 @@ class Model(nn.Module):
             "prediction": prediction,
             "delta": delta,
             "memory_new": memory if self.use_long_memory else memory_prev,
+            "hidden": point_hidden,
+        }
+
+    def _forward_window_unified_latent(
+        self,
+        *,
+        hidden_win: torch.Tensor,
+        state: torch.Tensor,
+        memory_prev: torch.Tensor | None,
+        trainable_chunk: int | None,
+        parallel_causal_tf: bool,
+    ) -> dict[str, torch.Tensor]:
+        """Latent-only (no Dual): one-shot unified Slice → L× (Self→Causal→FFN) → Deslice.
+
+        Matched shell to ``surface_volume_latent``, but a single token stream (no S/V
+        mask, no ``sv_cross``). This is the correct Latent baseline for Latent→Dual.
+        """
+        if self.use_long_memory:
+            raise RuntimeError("unified_latent incompatible with use_long_memory")
+        if self.point_decoder is not None:
+            raise RuntimeError(
+                "unified_latent forbids point_decoder; use surface_volume_latent + pdec"
+            )
+        batch, frames, _, _ = hidden_win.shape
+        z, w = self.blocks[0].unified_latent_slice(hidden_win)
+        for block in self.blocks:
+            z = block.unified_latent_token_layer(z, trainable_chunk=trainable_chunk)
+        point_hidden = self.blocks[0].unified_latent_deslice(
+            z, w, return_all_frames=parallel_causal_tf
+        )
+        if parallel_causal_tf:
+            point_hidden = hidden_win + point_hidden
+            n_points = point_hidden.shape[2]
+            flat = point_hidden.reshape(batch * frames, n_points, -1)
+            delta_flat = self.output_proj(self.output_norm(flat))
+            delta = delta_flat.reshape(batch, frames, n_points, self.state_dim)
+            predictions = state + delta
+            return {
+                "prediction": predictions[:, -1],
+                "predictions": predictions,
+                "delta": delta,
+                "memory_new": memory_prev,
+                "hidden": point_hidden,
+            }
+        point_hidden = hidden_win[:, -1] + point_hidden
+        delta = self.output_proj(self.output_norm(point_hidden))
+        prediction = state[:, -1] + delta
+        return {
+            "prediction": prediction,
+            "delta": delta,
+            "memory_new": memory_prev,
             "hidden": point_hidden,
         }
 

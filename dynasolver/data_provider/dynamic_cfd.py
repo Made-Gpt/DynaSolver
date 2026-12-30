@@ -115,6 +115,15 @@ def load_trajectory_manifest(
         hdf5_path = Path(hdf5_value)
         if not hdf5_path.is_absolute():
             hdf5_path = path.parent / hdf5_path
+        elif not hdf5_path.is_file():
+            # Portable fallback for published manifests containing absolute cluster paths:
+            # resolve from the trailing `datasets/...` segment relative to manifest.parent.
+            parts = hdf5_path.parts
+            if "datasets" in parts:
+                ds_idx = len(parts) - 1 - parts[::-1].index("datasets")
+                candidate = path.parent.joinpath(*parts[ds_idx:])
+                if candidate.is_file():
+                    hdf5_path = candidate
         hdf5_path = hdf5_path.resolve()
         if not hdf5_path.is_file():
             raise ValueError(f"trajectory HDF5 does not exist: {hdf5_path}")

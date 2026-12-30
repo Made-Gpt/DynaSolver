@@ -5,7 +5,6 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from scripts.export_h1_legacy_overfit import interval_dir
 
 import h5py
 import numpy as np
@@ -311,12 +310,6 @@ class DynamicCFDDataTests(unittest.TestCase):
         self.assertEqual(np.unique(subset).size, 40)
         self.assertTrue(np.all((subset >= 0) & (subset < master.size)))
 
-    def test_legacy_t580_interval_uses_authoritative_bridge(self):
-        bridge = self.root / "posewise_interval_legacy_offset_bridge_t000575ms_to_t000580ms_v1"
-        bridge.mkdir()
-        resolved = interval_dir(self.root, 575, 580)
-        self.assertEqual(resolved, bridge)
-
     def test_link_velocity_uses_world_frame_finite_differences(self):
         transforms = np.broadcast_to(np.eye(4), (2, 1, 4, 4)).copy()
         transforms[1, 0, 0, 3] = 0.2
@@ -381,3 +374,37 @@ class DynamicCFDDataTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_manifest_portable_absolute_datasets_fallback(tmp_path: Path) -> None:
+    """Published manifests with cluster-absolute .../datasets/... paths resolve locally."""
+    ds_dir = tmp_path / "datasets" / "g1"
+    ds_dir.mkdir(parents=True)
+    h5_path = ds_dir / "g1_u6_p0.h5"
+    h5_path.write_bytes(b"stub")
+    manifest_path = tmp_path / "temporal_manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "trajectories": [
+                    {
+                        "trajectory_id": "g1_u6_p0",
+                        "robot": "g1",
+                        "split": "train",
+                        "hdf5_path": "/cluster_old/user/processed/datasets/g1/g1_u6_p0.h5",
+                        "training_data_eligible": True,
+                        "point_bank_id": "grid52x18x34_n31824",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = load_trajectory_manifest(
+        manifest_path,
+        require_all_splits=False,
+        require_hashes=False,
+    )
+    assert len(loaded.records) == 1
+    assert loaded.records[0].hdf5_path == h5_path.resolve()

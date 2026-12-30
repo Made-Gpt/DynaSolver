@@ -71,6 +71,7 @@ _RESUME_MODEL_KEYS = (
     "boundary_dim",
     "branch_mode",
     "share_cross_weights",
+    "use_sv_cross",
     "point_decoder_layers",
 )
 _RESUME_TRAIN_KEYS = (
@@ -96,8 +97,10 @@ _VALID_SELECTION_METRICS = frozenset(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train Temporal Transolver on 16-wind CFD windows")
-    parser.add_argument("--config", type=Path, required=True, help="temporal_*.yaml")
+    parser = argparse.ArgumentParser(
+        description="Train DynaSolver (TemporalTransolver) on dynamic-boundary 4D CFD trajectories"
+    )
+    parser.add_argument("--config", type=Path, required=True, help="Experiment YAML config")
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--seed", type=int)
@@ -438,6 +441,7 @@ def make_model_args(cfg_model: dict, overrides: argparse.Namespace) -> Namespace
         branch_mode=str(cfg_model.get("branch_mode", "unified")),
         cross_vs_scale_init=float(cfg_model.get("cross_vs_scale_init", 0.0)),
         share_cross_weights=bool(cfg_model.get("share_cross_weights", False)),
+        use_sv_cross=bool(cfg_model.get("use_sv_cross", True)),
         point_decoder_layers=int(cfg_model.get("point_decoder_layers", 0)),
     )
 
@@ -1136,6 +1140,8 @@ def run_epoch(
     channel_loss_weights: Sequence[float] | None = None,
     rel_vp_alpha: float = 1.0,
     rel_vp_beta: float = 1.0,
+    norm_mean: Sequence[float] | torch.Tensor | None = None,
+    norm_std: Sequence[float] | torch.Tensor | None = None,
 ) -> dict[str, float]:
     """Teacher-forced and/or short AR-unrolled window training.
 
@@ -1203,6 +1209,8 @@ def run_epoch(
             channel_weights=channel_loss_weights,
             rel_vp_alpha=rel_vp_alpha,
             rel_vp_beta=rel_vp_beta,
+            norm_mean=norm_mean,
+            norm_std=norm_std,
         )
     # Stream AR: always closed-loop writeback; never last-only no_grad path.
     if ar_stream:
@@ -2230,7 +2238,7 @@ def main() -> None:
             )
     rel_vp_alpha = float(train_cfg.get("rel_vp_alpha", 1.0))
     rel_vp_beta = float(train_cfg.get("rel_vp_beta", 1.0))
-    if train_loss_mode not in ("mse", "rel_vp", "relvp", "relative_vp"):
+    if train_loss_mode not in ("mse", "rel_vp", "relvp", "relative_vp", "balanced_rel_l2", "balanced", "lossc", "loss_c"):
         raise ValueError(
             f"train_loss_mode must be mse|rel_vp, got {train_loss_mode!r}"
         )
@@ -2903,6 +2911,8 @@ def main() -> None:
                 channel_loss_weights=channel_loss_weights,
                 rel_vp_alpha=rel_vp_alpha,
                 rel_vp_beta=rel_vp_beta,
+                norm_mean=normalizer.mean,
+                norm_std=normalizer.std,
             )
             train_timing = _phase_timing_finish(train_timer)
             if clip_replay:
@@ -2936,6 +2946,8 @@ def main() -> None:
                 channel_loss_weights=channel_loss_weights,
                 rel_vp_alpha=rel_vp_alpha,
                 rel_vp_beta=rel_vp_beta,
+                norm_mean=normalizer.mean,
+                norm_std=normalizer.std,
             )
             eval_timing = _phase_timing_finish(eval_timer)
             row: dict[str, Any] = {

@@ -16,6 +16,7 @@ from models.Transolver import MLP
 _BRANCH_MODES = frozenset(
     {
         "unified",
+        "unified_latent",
         "surface_volume_asym",
         "surface_volume_latent",
         "surface_volume_per_latent",
@@ -168,6 +169,7 @@ class TemporalPhysicsBlock(nn.Module):
         branch_mode: str = "unified",
         cross_vs_scale_init: float = 0.0,
         share_cross_weights: bool = False,
+        use_sv_cross: bool = True,
     ):
         super().__init__()
         if hidden_dim % num_heads != 0:
@@ -190,6 +192,11 @@ class TemporalPhysicsBlock(nn.Module):
             "surface_volume_latent",
             "surface_volume_per_latent",
         )
+        # One-shot unified token stack (Latent without S/V Dual); no surface_mask/cross.
+        self.use_unified_latent = branch_mode == "unified_latent"
+        # Independent of branch_mode: keep S/V dual tokens, optionally skip cross coupling.
+        # NOTE: use_sv_cross=False is Dual−cross, NOT Latent/Token-only (see unified_latent).
+        self.use_sv_cross = bool(use_sv_cross)
         self.share_cross_weights = bool(share_cross_weights)
 
         self.ln_1 = nn.LayerNorm(hidden_dim)
@@ -233,7 +240,7 @@ class TemporalPhysicsBlock(nn.Module):
                 cross_vs_scale_init=cross_vs_scale_init,
                 share_cross_weights=self.share_cross_weights,
             )
-            if (self.use_sv_asym or self.use_sv_latent)
+            if (self.use_sv_asym or self.use_sv_latent) and self.use_sv_cross
             else None
         )
         self.long_read = LongMemoryRead(dim=hidden_dim, num_heads=num_heads) if use_long_memory else None
@@ -437,9 +444,9 @@ class TemporalPhysicsBlock(nn.Module):
                 layer_idx=layer_idx,
                 frame_ids=frame_ids,
             )
-        if self.use_sv_latent:
+        if self.use_sv_latent or self.use_unified_latent:
             raise RuntimeError(
-                f"{self.branch_mode} is handled in Model._forward_window_sv_*; "
+                f"{self.branch_mode} is handled in Model._forward_window_*_latent; "
                 "do not call TemporalPhysicsBlock.forward"
             )
 
@@ -565,19 +572,66 @@ class TemporalPhysicsBlock(nn.Module):
         *,
         trainable_chunk: int | None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Token-space: Self → Cross → Causal → LN→FFN (S/V share Self/Cross weights)."""
+        """Token-space: Self → (optional Cross) → Causal → LN→FFN.
+
+        When ``use_sv_cross=False``, S/V token streams stay dual-branch but
+        uncoupled (ablation of cross-branch coupling only — NOT Token-only).
+        """
         # Self (shared Physics Attn spa) + residual — needed for deep token stack.
         z_s = z_s + self._spatial_attend_window(z_s)
         z_v = z_v + self._spatial_attend_window(z_v)
-        assert self.sv_cross is not None
-        z_s_in = self._apply_chunk_detach(z_s, trainable_chunk)
-        z_v_in = self._apply_chunk_detach(z_v, trainable_chunk)
-        z_s, z_v = self.sv_cross(z_s_in, z_v_in)
+        if self.sv_cross is not None:
+            z_s_in = self._apply_chunk_detach(z_s, trainable_chunk)
+            z_v_in = self._apply_chunk_detach(z_v, trainable_chunk)
+            z_s, z_v = self.sv_cross(z_s_in, z_v_in)
         z_s = self._run_causal(z_s)
         z_v = self._run_causal(z_v)
         z_s = self._ffn_residual_tokens(z_s)
         z_v = self._ffn_residual_tokens(z_v)
         return z_s, z_v
+
+    def unified_latent_slice(
+        self, hidden_win: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """One-shot LN + unified slice (no S/V mask). Returns tokens + weights."""
+        batch, frames, num_points, dim = hidden_win.shape
+        x_n = self.ln_1(hidden_win.reshape(batch * frames, num_points, dim)).reshape(
+            batch, frames, num_points, dim
+        )
+        flat = x_n.reshape(batch * frames, num_points, dim)
+        z_flat, w_flat = self._pool_slice_tokens(flat)
+        z = z_flat.reshape(batch, frames, self.slice_num, dim)
+        w = w_flat.reshape(batch, frames, self.num_heads, num_points, self.slice_num)
+        return z, w
+
+    def unified_latent_token_layer(
+        self,
+        z: torch.Tensor,
+        *,
+        trainable_chunk: int | None,
+    ) -> torch.Tensor:
+        """Unified token-space Latent layer: Self → Causal → LN→FFN (no Dual/Cross)."""
+        z = z + self._spatial_attend_window(z)
+        z = self._run_causal(self._apply_chunk_detach(z, trainable_chunk))
+        return self._ffn_residual_tokens(z)
+
+    def unified_latent_deslice(
+        self,
+        z: torch.Tensor,
+        w: torch.Tensor,
+        *,
+        return_all_frames: bool,
+    ) -> torch.Tensor:
+        """One-shot deslice → point features ``[B,T,N,D]`` or ``[B,N,D]``."""
+        batch, frames, _, dim = z.shape
+        num_points = w.shape[-2]
+        if return_all_frames:
+            bt = batch * frames
+            return self._deslice_merged(
+                z.reshape(bt, self.slice_num, dim),
+                w.reshape(bt, self.num_heads, num_points, self.slice_num),
+            ).reshape(batch, frames, num_points, dim)
+        return self._deslice_merged(z[:, -1], w[:, -1])
 
     def sv_latent_deslice(
         self,

@@ -1,0 +1,162 @@
+{
+  "generated_at": "2026-08-31",
+  "purpose": "Public baseline source lock for G1 dynamic CFD adaptation and candidate review",
+  "repositories": [
+    {
+      "name": "realpdebench",
+      "path": "vendor/realpdebench",
+      "url": "https://github.com/AI4Science-WestlakeU/RealPDEBench.git",
+      "commit": "62f4c80ab17f78933d046f2b038531dbc6a478a0",
+      "provides": ["unet", "deeponet", "reference interfaces"]
+    },
+    {
+      "name": "neuraloperator",
+      "path": "vendor/neuraloperator",
+      "url": "https://github.com/neuraloperator/neuraloperator.git",
+      "commit": "00b7d86f8d74ff0af55da53eb585fe26df9c71f0",
+      "provides": ["fno"]
+    },
+    {
+      "name": "cno",
+      "path": "vendor/cno",
+      "url": "https://github.com/camlab-ethz/ConvolutionalNeuralOperator.git",
+      "commit": "6e765198aa02b56352e0a3437104b9d9e337176e",
+      "provides": ["cno"]
+    },
+    {
+      "name": "dpot",
+      "path": "vendor/dpot",
+      "url": "https://github.com/thu-ml/DPOT.git",
+      "commit": "dcd2f9a9359765e19ad63e2f3f879a2a8ce1aa17",
+      "provides": ["dpot"]
+    },
+    {
+      "name": "galerkin-transformer",
+      "path": "vendor/galerkin-transformer",
+      "url": "https://github.com/scaomath/galerkin-transformer.git",
+      "commit": "f9e7d6abc24e958b1165f48b22625c5bab688043",
+      "provides": ["gk_transformer"]
+    },
+    {
+      "name": "bsms-gnn",
+      "path": "vendor/bsms-gnn",
+      "url": "https://github.com/Eydcao/BSMS-GNN.git",
+      "commit": "accc09213cf94cdd56c416d4a047e4f6cda3b0a3",
+      "provides": ["bsms_gnn"]
+    },
+    {
+      "name": "physgto",
+      "path": "vendor/physgto",
+      "url": "https://github.com/pengwei07/PhysGTO.git",
+      "commit": "fc2dbc54e6b8205252534afddc20ca1fd61b8b4b",
+      "provides": ["physgto"],
+      "status": "downloaded_for_review"
+    },
+    {
+      "name": "gaot",
+      "path": "vendor/gaot",
+      "url": "https://github.com/camlab-ethz/GAOT.git",
+      "commit": "549c5a5f7113e23ba5e91469f2f8bbb1567fae46",
+      "provides": ["gaot"],
+      "status": "downloaded_for_review"
+    },
+    {
+      "name": "gaot-3d",
+      "path": "vendor/gaot-3d",
+      "url": "https://github.com/Shizheng-Wen/GAOT-3D.git",
+      "commit": "67886040401687eed9e63fb2a2bda2c1d0784c96",
+      "provides": ["gaot_3d"],
+      "status": "downloaded_for_review"
+    },
+    {
+      "name": "upt",
+      "path": "vendor/upt",
+      "url": "https://github.com/ml-jku/UPT.git",
+      "commit": "f148ef187973ef4958e8a5324c6692dd2582ad97",
+      "provides": ["upt"],
+      "status": "downloaded_for_review"
+    },
+    {
+      "name": "mamba-neural-operator",
+      "path": "vendor/mamba-neural-operator",
+      "url": "https://github.com/weili419/Mamba-Neural-Operator.git",
+      "commit": "a12ce2bca23dfb776769665762b0fa54b58e0749",
+      "provides": ["alias_free_mamba_neural_operator"],
+      "status": "downloaded_for_review; separate Alias-Free MNO paper"
+    },
+    {
+      "name": "laplace-neural-operator",
+      "path": "vendor/laplace-neural-operator",
+      "url": "https://github.com/qianyingcao/Laplace-Neural-Operator.git",
+      "commit": "78c64ef7edc47f343352251d15f7d1341e6732ba",
+      "provides": ["lno"],
+      "status": "downloaded_for_review"
+    },
+    {
+      "name": "patch-wind-operators",
+      "path": "vendor/patch-wind-operators",
+      "url": "https://github.com/ZjuMachine/Transformer-based-Neural-Operators-for-3D-Wind-Field-Prediction-over-Complex-Mountainous-Terrain.git",
+      "commit": "12f5a449989195e274a5c381b2fb3667f917a1b7",
+      "provides": ["patchsolver", "patchgto", "aerogto"],
+      "status": "downloaded_for_review"
+    },
+    {
+      "name": "graphs4cfd",
+      "path": "vendor/graphs4cfd",
+      "url": "https://github.com/mario-linov/graphs4cfd.git",
+      "commit": "3e5957669f25a9be451f5ae11b5bb043d7bc0ac1",
+      "provides": ["mus_gnn", "remus_gnn", "guillard_multiscale_gnn"],
+      "status": "downloaded_from_main_archive; upstream clone default ref was empty"
+    },
+    {
+      "name": "linearno",
+      "path": "vendor/linearno",
+      "url": "https://github.com/HiPRL/LinearNO.git",
+      "commit": "3f2b80df13c17a09e250f2ebe4d4ecdfd4acf269",
+      "provides": ["linearno"],
+      "status": "downloaded_and_waterlily_adapter_smoke_passed"
+    },
+    {
+      "name": "mspt",
+      "path": "vendor/mspt",
+      "url": "https://github.com/pedrocurvo/mspt.git",
+      "commit": "e96f2972d0f62dfe72e4f9ee4acf81d5f70eb28e",
+      "provides": ["mspt"],
+      "submodule_commit": "9778fa7017c10d8c7bbcac9af06265f6e75ef2d1",
+      "status": "downloaded_and_waterlily_adapter_smoke_passed"
+    },
+    {
+      "name": "ab-upt",
+      "path": "vendor/ab-upt",
+      "url": "https://github.com/Emmi-AI/anchored-branched-universal-physics-transformers.git",
+      "commit": "2211068fd58600c52ed38de692f020e2d2b7c987",
+      "provides": ["ab_upt"],
+      "status": "downloaded_and_waterlily_adapter_smoke_passed"
+    },
+    {
+      "name": "gnot",
+      "path": "vendor/gnot",
+      "url": "https://github.com/HaoZhongkai/GNOT.git",
+      "commit": "master",
+      "provides": ["gnot"],
+      "status": "robocfd4d_baseline"
+    },
+    {
+      "name": "p3d",
+      "path": "vendor/p3d",
+      "url": "https://github.com/tum-pbs/p3d.git",
+      "commit": "main",
+      "provides": ["p3d"],
+      "status": "robocfd4d_baseline"
+    },
+    {
+      "name": "eagle_mesh_transformer",
+      "path": "vendor/eagle_mesh_transformer",
+      "url": "https://github.com/eagle-dataset/EagleMeshTransformer.git",
+      "commit": "main",
+      "provides": ["graphvit"],
+      "status": "robocfd4d_baseline"
+    }
+  ],
+  "unavailable_public_repository": []
+}

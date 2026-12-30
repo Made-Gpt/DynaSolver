@@ -1,0 +1,82 @@
+schema_version: 1
+experiment_id: rich_sequence_32cube_four_channel
+
+data:
+  state_channels: [u, v, w, p]
+  state_dim: 4
+  surface_points: 4096
+  volume_shape: [32, 32, 32]
+  volume_points: 32768
+  point_condition_channels: [sdf, target_valid_mask, target_fluid_mask, boundary_velocity_x, boundary_velocity_y, boundary_velocity_z, point_type]
+  grid_input_channels: [u_prev, v_prev, w_prev, p_prev, sdf, fluid_mask, boundary_velocity_x, boundary_velocity_y, boundary_velocity_z]
+  target_mask: valid_mask_and_fluid_mask
+  surface_loss: false
+  coordinate_contract: fixed_world_xyz_with_metadata_domain_bounds
+
+official_backends:
+  deeponet_official:
+    builder: build_official_deeponet
+    input: batch_32cube_channel_last
+    in_channels: 9
+    out_channels: 4
+    p: 128
+    dropout_rate: 0.1
+  physgto:
+    builder: build_official_physgto_task2
+    input: node_pos_state_edges_time_node_type
+    state_dim: 4
+    condition_dim: 7
+    space_size: 3
+    pos_enc_dim: 7
+    n_block: 4
+    enc_dim: 128
+    n_head: 4
+    n_token: 128
+  gino:
+    builder: build_official_gino
+    input: irregular_geometry_to_latent_grid_to_query
+    in_channels: 9
+    out_channels: 4
+    gno_coord_dim: 3
+    fno_n_modes: [16, 16, 16]
+    fno_hidden_channels: 64
+    fno_n_layers: 4
+    fno_factorization: tucker
+    fno_rank: 0.4
+  fno:
+    builder: build_official_fno3d
+    input: regular_grid_channels_first
+    in_channels: 9
+    out_channels: 4
+    n_modes: [32, 32, 32]
+    hidden_channels: 64
+    n_layers: 4
+    lifting_channel_ratio: 2
+    projection_channel_ratio: 4
+  unet_official:
+    builder: build_official_unet3d
+    input: batch_channel_first_32cube
+    in_channels: 9
+    out_channels: 4
+    dim: 32
+    dim_mults: [1, 2, 4]
+  gaot3d:
+    builder: build_official_gaot3d
+    input: torch_geometric_batch_over_32cube
+    in_channels: 9
+    out_channels: 4
+    source_config: vendor/gaot-3d/config/examples/drivaernet/pressure.yaml
+  dpot:
+    builder: build_official_dpot3d
+    input: batch_xyz_time_channels
+    in_channels: 9
+    out_channels: 4
+    in_timesteps: 1
+    out_timesteps: 1
+    note: explicit architecture kwargs are required because vendor has no canonical G1 32-cube recipe
+
+blocked_or_runtime_required:
+  mus_gnn: official_source_contract_required_no_local_reimplementation
+  mamba_neural_operator: vendor_source_is_2d_not_official_3d
+  lno: vendor_3d_example_is_scalar_and_global_state_bound
+  upt: official_config_driven_runtime_required

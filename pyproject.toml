@@ -15,6 +15,7 @@ authors = [
   { name = "Mengjun Lin" },
   { name = "Yuk-Kit Hou" },
   { name = "Saining Zhang" },
+  { name = "Bohan Li" },
   { name = "Junhao Chen" },
   { name = "Hao Zhao" },
   { name = "Chaojian Li" },
@@ -40,6 +41,9 @@ mspt-extra = []
 Homepage = "https://made-gpt.github.io/DynaSolver-ProjectPage/"
 Repository = "https://github.com/Made-Gpt/DynaSolver"
 "Project Page" = "https://made-gpt.github.io/DynaSolver-ProjectPage/"
+Paper = "https://arxiv.org/abs/2611.03595"
+Dataset = "https://modelscope.ai/datasets/Made-QianRui/RoboCFD-4D"
+"Model Zoo" = "https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines"
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -49,5 +53,5 @@ include = ["dynasolver*"]
 dynasolver = ["vendor/mspt/**/*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "baselines/tests"]
 pythonpath = [".", "dynasolver"]

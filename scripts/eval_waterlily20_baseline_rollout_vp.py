@@ -38,14 +38,15 @@ for _p in (REPO_ROOT, PKG_ROOT):
 
 def _resolve_baseline_root(cli: str | None) -> Path:
     raw = cli or os.environ.get("DYNASOLVER_BASELINE_ROOT")
-    if not raw:
-        raise SystemExit(
-            "Set DYNASOLVER_BASELINE_ROOT or pass --baseline-root to the external "
-            "baseline workspace (must contain scripts/evaluate_waterlily20_baselines.py)."
-        )
-    root = Path(os.path.expandvars(raw)).expanduser().resolve()
+    if raw:
+        root = Path(os.path.expandvars(raw)).expanduser().resolve()
+    else:
+        root = (REPO_ROOT / "baselines").resolve()
     if not (root / "scripts" / "evaluate_waterlily20_baselines.py").is_file():
-        raise SystemExit(f"missing evaluate_waterlily20_baselines.py under {root}")
+        raise SystemExit(
+            f"missing evaluate_waterlily20_baselines.py under {root}. "
+            "Use the bundled baselines/ directory or pass --baseline-root / DYNASOLVER_BASELINE_ROOT."
+        )
     return root
 
 

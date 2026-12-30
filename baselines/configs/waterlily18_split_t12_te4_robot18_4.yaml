@@ -1,0 +1,58 @@
+# Coarse-grid (18x18x36) split for the restarted experiments.
+#
+# Wind level: every *training* robot keeps 12 winds for train and 4 for test.
+# Robot level: Aliengo / Solo / H1 2 / Legolas are held out entirely (test).
+#
+# Legolas (leg-only biped) was added 2026-09-18; its raw WaterLily fields use
+# the same version tag as the other robots (20260911_..._v1, 200 frames).
+schema_version: 1
+split_id: waterlily18_t12_te4_robot18_4
+
+winds:
+  train:
+    - u2_yaw_m20
+    - u2_yaw_p0
+    - u3_yaw_m10
+    - u3_yaw_p10
+    - u4_yaw_m20
+    - u4_yaw_p20
+    - u6_yaw_m20
+    - u6_yaw_p20
+    - u7_yaw_m10
+    - u7_yaw_p10
+    - u8_yaw_p0
+    - u8_yaw_p20
+  test:
+    - u2_yaw_p20
+    - u4_yaw_p0
+    - u6_yaw_p0
+    - u8_yaw_m20
+
+robots:
+  train:
+    - booster_t1
+    - ergocub
+    - g1
+    - h1
+    - jvrc
+    - talos
+    - bolt
+    - cassie
+    - a1
+    - anymal_b
+    - anymal_d
+    - b1
+    - b2
+    - go1
+    - go2
+    - laikago
+    - mini_cheetah
+    - spot
+  test:
+    - aliengo
+    - solo
+    - h1_2
+    - legolas
+
+# Set to a robot name (e.g. "spot") to force the earlier 17 / 3 reading.
+drop_from_train: null

@@ -143,6 +143,42 @@ def rel_vp_loss(
     return (a * l_v + b * l_p) / (a + b)
 
 
+def balanced_relative_l2_loss(
+    prediction: torch.Tensor,
+    target: torch.Tensor,
+    mask: torch.Tensor,
+    weight: torch.Tensor,
+    *,
+    norm_mean: Sequence[float] | torch.Tensor | None = None,
+    norm_std: Sequence[float] | torch.Tensor | None = None,
+    alpha: float = 1.0,
+    beta: float = 1.0,
+    eps: float = 1.0e-8,
+) -> torch.Tensor:
+    """Nondimensional balanced velocity/pressure Rel-L2 (Loss C).
+
+    When ``norm_mean`` and ``norm_std`` are provided, undoes z-score scaling
+    back to nondimensional ``(u/U_inf, p/U_inf^2)`` before computing
+    ``(alpha * RelL2(vel) + beta * RelL2(p)) / (alpha + beta)``.
+    """
+    pred_eval = prediction
+    tgt_eval = target
+    if norm_mean is not None and norm_std is not None:
+        mean_t = torch.as_tensor(norm_mean, device=prediction.device, dtype=prediction.dtype).reshape(1, 1, -1)
+        std_t = torch.as_tensor(norm_std, device=prediction.device, dtype=prediction.dtype).reshape(1, 1, -1)
+        pred_eval = prediction * std_t + mean_t
+        tgt_eval = target * std_t + mean_t
+    return rel_vp_loss(
+        pred_eval,
+        tgt_eval,
+        mask,
+        weight,
+        alpha=alpha,
+        beta=beta,
+        eps=eps,
+    )
+
+
 def supervision_loss(
     prediction: torch.Tensor,
     target: torch.Tensor,
@@ -153,6 +189,8 @@ def supervision_loss(
     channel_weights: Sequence[float] | None = None,
     rel_vp_alpha: float = 1.0,
     rel_vp_beta: float = 1.0,
+    norm_mean: Sequence[float] | torch.Tensor | None = None,
+    norm_std: Sequence[float] | torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Train/eval supervision used by TemporalTransolver CFD training."""
     mode = str(loss_mode or "mse").strip().lower()
@@ -171,7 +209,20 @@ def supervision_loss(
             alpha=rel_vp_alpha,
             beta=rel_vp_beta,
         )
-    raise ValueError(f"unknown train loss_mode={loss_mode!r}; use mse|rel_vp")
+    if mode in ("balanced_rel_l2", "balanced", "lossc", "loss_c"):
+        return balanced_relative_l2_loss(
+            prediction,
+            target,
+            mask,
+            weight,
+            norm_mean=norm_mean,
+            norm_std=norm_std,
+            alpha=rel_vp_alpha,
+            beta=rel_vp_beta,
+        )
+    raise ValueError(
+        f"unknown train loss_mode={loss_mode!r}; use mse|rel_vp|balanced_rel_l2"
+    )
 
 
 def run_one_step_epoch(
