@@ -2,7 +2,7 @@
 
 Unified training and autoregressive rollout evaluation harness for all **23 learned baselines** (plus `Persistence`) benchmarked against **DynaSolver** on **[RoboCFD-4D](https://modelscope.ai/datasets/Made-QianRui/RoboCFD-4D)** (Table 2 of the paper, `52×18×34` grid, 50 frames, 31,824 points).
 
-All pretrained baseline weights (~1.66 GB across 23 checkpoints) + the flagship DynaSolver checkpoint (33 MB) are hosted on ModelScope International at **[Made-QianRui/Dynasolver_Baselines](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines)** with exact SHA-256 digests in [`metadata/checkpoints.json`](metadata/checkpoints.json).
+All pretrained baseline weights (561 MB across 23 weights-only checkpoints) + the flagship DynaSolver checkpoint (33 MB) are hosted on ModelScope International at **[Made-QianRui/Dynasolver_Baselines](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines)** with exact SHA-256 digests in [`metadata/checkpoints.json`](metadata/checkpoints.json).
 
 ## Supported Baselines
 
@@ -60,7 +60,7 @@ python scripts/download_checkpoints.py --model unet dilresnet fno --verify \
 source scripts/env.sh
 python -u scripts/eval_waterlily20_baseline_rollout_vp.py \
   --arm unet \
-  --run-dir "$DYNASOLVER_DATA/checkpoints/final_baselines/unet" \
+  --run-dir "$DYNASOLVER_DATA/checkpoints/baselines/unet" \
   --manifest "$DYNASOLVER_DATA/RoboCFD-4D/processed/52_18_34/base/temporal_manifest.json" \
   --normalizer "$DYNASOLVER_DATA/RoboCFD-4D/processed/52_18_34/base/normalizer_train216.json" \
   --checkpoint checkpoint_best_rollout.pt \
@@ -77,6 +77,6 @@ PYTHONPATH="$PWD/baselines/src:$PYTHONPATH" python -u baselines/scripts/train_of
   --model unet_res \
   --manifest "$DYNASOLVER_DATA/RoboCFD-4D/processed/52_18_34/base/manifest.json" \
   --normalizer "$DYNASOLVER_DATA/RoboCFD-4D/processed/52_18_34/base/normalizer_train216.json" \
-  --output-dir "$DYNASOLVER_DATA/runs/final_baselines/unet" \
+  --output-dir "$DYNASOLVER_DATA/runs/baselines/unet" \
   --epochs 200 --seed 17
 ```

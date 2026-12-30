@@ -58,12 +58,11 @@ $DYNASOLVER_DATA/
 ├── checkpoints/                           # Downloaded from Made-QianRui/Dynasolver_Baselines
 │   ├── checkpoints.json
 │   ├── dynasolver/
-│   │   └── ours_s32/
-│   │       ├── checkpoint_best_rollout.pt
-│   │       ├── config.snapshot.yaml
-│   │       ├── normalizer.json
-│   │       └── run_manifest.json
-│   ├── final_baselines/                   # 23 baselines (see baselines/metadata/checkpoints.json)
+│   │   ├── checkpoint_best_rollout.pt     # Flagship DynaSolver (33.0 MB)
+│   │   ├── config.snapshot.yaml
+│   │   ├── normalizer.json
+│   │   └── run_manifest.json
+│   ├── baselines/                         # 23 baselines (<arm>/checkpoint_best_rollout.pt, 561 MB)
 │   └── GeoPT_8layers.pt                   # optional
 └── runs/
 ```

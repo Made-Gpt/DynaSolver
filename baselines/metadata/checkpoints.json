@@ -1,18 +1,20 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "modelscope_repo": "Made-QianRui/Dynasolver_Baselines",
   "modelscope_url": "https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines",
   "dataset_repo": "Made-QianRui/RoboCFD-4D",
   "dataset_split": "processed/52_18_34/base (216 train / 68 val / 84 test, 50 frames, 31,824 points)",
-  "description": "Pretrained DynaSolver flagship checkpoint and 23 RoboCFD-4D Base baseline checkpoints (best_rollout weights). Verify via SHA-256.",
+  "description": "Pretrained DynaSolver flagship checkpoint (dynasolver/) and 23 RoboCFD-4D Base baseline checkpoints (baselines/<arm>/). Weights-only plain PyTorch tensors with exact SHA-256 digests.",
   "dynasolver": {
     "name": "dynasolver_s32",
-    "checkpoint_file": "dynasolver/ours_s32/checkpoint_best_rollout.pt",
+    "display_name": "DynaSolver (Ours)",
+    "checkpoint_file": "dynasolver/checkpoint_best_rollout.pt",
     "aux_files": [
-      "dynasolver/ours_s32/config.snapshot.yaml",
-      "dynasolver/ours_s32/normalizer.json",
-      "dynasolver/ours_s32/run_manifest.json"
+      "dynasolver/config.snapshot.yaml",
+      "dynasolver/normalizer.json",
+      "dynasolver/run_manifest.json"
     ],
+    "params": 8620380,
     "size_mb": 33.02,
     "sha256": "63b425741a3e9cf7f0e525fcb6adc4bdce186bd6739ad484b7326e88320e577b",
     "config": {
@@ -27,513 +29,495 @@
     "summary": {
       "best_rollout_epoch": 194,
       "best_validation_rollout_balanced": 0.3059430760079895,
+      "test_avg_vel_rel_l2_pct": 18.2,
+      "test_avg_pre_rel_l2_pct": 43.33,
       "test_mean_rel_l2_pct": 30.76
     }
   },
   "total_baselines": 23,
-  "total_baseline_size_mb": 1660.1,
+  "total_baseline_size_mb": 561.03,
   "checkpoints": [
     {
       "arm": "abupt",
-      "checkpoint_file": "final_baselines/abupt/checkpoint_best_rollout.pt",
-      "size_mb": 80.48,
-      "sha256": "5d30fc2bb2e1bf8d1efadc69d2f2d9fa02742685cfa6ec71503a690da6e271c4",
-      "config": {
-        "model": "abupt_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "AB-UPT",
+      "family": "Transformer / Attention",
+      "model_variant": "abupt_volumeonly_control",
+      "checkpoint_file": "baselines/abupt/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/abupt/summary.json",
+        "baselines/abupt/normalizer.json"
+      ],
+      "params": 8791018,
+      "size_mb": 33.62,
+      "sha256": "b5c7813599dd29c420e69d14fb7e60478140e6b4f6ce68cd03f3cdbccceeb2ec",
       "summary": {
-        "model": "abupt_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 196,
-        "best_validation_loss": 0.4588492987643914,
         "best_rollout_epoch": 196,
         "best_validation_rollout_balanced": 0.3954724804559747,
-        "best_validation_rollout_relative_l2": 0.22942883428074376,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 23.0,
+        "test_avg_pre_rel_l2_pct": 53.44,
+        "test_mean_rel_l2_pct": 38.22
       }
     },
     {
       "arm": "bsms",
-      "checkpoint_file": "final_baselines/bsms/checkpoint_best_rollout.pt",
-      "size_mb": 6.77,
-      "sha256": "3524d74a16d153ca8d510a06e93482c8f3d15d414fa29751ce3a74be66ae7f03",
-      "config": {
-        "model": "bsms_persistent_surface",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "BSMS",
+      "family": "Graph / Mesh",
+      "model_variant": "bsms_persistent_surface",
+      "checkpoint_file": "baselines/bsms/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/bsms/summary.json",
+        "baselines/bsms/normalizer.json"
+      ],
+      "params": 582052,
+      "size_mb": 2.25,
+      "sha256": "0f27712cdcaba0230c74236aa4b5ce0cde8a38665316932fbb875b634644eae3",
       "summary": {
-        "model": "bsms_persistent_surface",
-        "epochs_completed": 200,
-        "best_epoch": 186,
-        "best_validation_loss": 0.26568653157242494,
         "best_rollout_epoch": 47,
         "best_validation_rollout_balanced": 0.42221925955708495,
-        "best_validation_rollout_relative_l2": 0.23375338215005245,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 24.17,
+        "test_avg_pre_rel_l2_pct": 57.35,
+        "test_mean_rel_l2_pct": 40.76
       }
     },
     {
       "arm": "cno",
-      "checkpoint_file": "final_baselines/cno/checkpoint_best_rollout.pt",
-      "size_mb": 111.68,
-      "sha256": "5fc09d5a02c19e8e576a1a5731562b7e4f4d7aa22788665e6e4a5076630a85b7",
-      "config": {
-        "model": "cno_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "CNO",
+      "family": "Grid / Conv",
+      "model_variant": "cno_volumeonly_control",
+      "checkpoint_file": "baselines/cno/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/cno/summary.json",
+        "baselines/cno/normalizer.json"
+      ],
+      "params": 9762104,
+      "size_mb": 37.32,
+      "sha256": "353dcff0ec01e547a44e2410c204c6e3ade569b6f693d7d2ae46b6b83013283d",
       "summary": {
-        "model": "cno_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 175,
-        "best_validation_loss": 0.2894855032340676,
         "best_rollout_epoch": 139,
         "best_validation_rollout_balanced": 0.522116645150969,
-        "best_validation_rollout_relative_l2": 0.33958436067843323,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 34.29,
+        "test_avg_pre_rel_l2_pct": 70.19,
+        "test_mean_rel_l2_pct": 52.24
       }
     },
     {
       "arm": "deeponet_official",
-      "checkpoint_file": "final_baselines/deeponet_official/checkpoint_best_rollout.pt",
-      "size_mb": 40.07,
-      "sha256": "984287197fc19d3904334c4610b0d0c6f2a180ba9483f6dcb3f3c68c99885ec4",
-      "config": {
-        "model": "deeponet_official_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "DeepONet",
+      "family": "Branch-Trunk Operator",
+      "model_variant": "deeponet_official_volumeonly_control",
+      "checkpoint_file": "baselines/deeponet_official/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/deeponet_official/summary.json",
+        "baselines/deeponet_official/normalizer.json"
+      ],
+      "params": 3498088,
+      "size_mb": 13.36,
+      "sha256": "30c6f297b3887af78bb9553365d27bd2fe77c019f0aaf26d5ff46afb69b6723f",
       "summary": {
-        "model": "deeponet_official_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 198,
-        "best_validation_loss": 0.5380222959642937,
         "best_rollout_epoch": 96,
         "best_validation_rollout_balanced": 0.4047887879474108,
-        "best_validation_rollout_relative_l2": 0.21620041692332054,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 22.64,
+        "test_avg_pre_rel_l2_pct": 56.86,
+        "test_mean_rel_l2_pct": 39.75
       }
     },
     {
       "arm": "dilresnet",
-      "checkpoint_file": "final_baselines/dilresnet/checkpoint_best_rollout.pt",
-      "size_mb": 26.75,
-      "sha256": "c2ad7a31b604b5f84ecec874fadee2b616c89d181ca3b5df7edd944dd5a2fdb2",
-      "config": {
-        "model": "dilresnet_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "DilResNet",
+      "family": "Grid / Conv",
+      "model_variant": "dilresnet_volumeonly_control",
+      "checkpoint_file": "baselines/dilresnet/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/dilresnet/summary.json",
+        "baselines/dilresnet/normalizer.json"
+      ],
+      "params": 2327812,
+      "size_mb": 8.91,
+      "sha256": "0942ad70298c9068d152a3d0eb8762967c9762a829bc7be0b341a40679321ac5",
       "summary": {
-        "model": "dilresnet_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 174,
-        "best_validation_loss": 0.2587084373524066,
         "best_rollout_epoch": 80,
         "best_validation_rollout_balanced": 0.3664895475138815,
-        "best_validation_rollout_relative_l2": 0.22084406075612303,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 22.57,
+        "test_avg_pre_rel_l2_pct": 49.52,
+        "test_mean_rel_l2_pct": 36.05
       }
     },
     {
       "arm": "dpot",
-      "checkpoint_file": "final_baselines/dpot/checkpoint_best_rollout.pt",
-      "size_mb": 43.56,
-      "sha256": "43f03ca6d830c1a12f42e747e3a5a18372c160d500ff5cf6517ca41487b8a157",
-      "config": {
-        "model": "dpot_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "DPOT",
+      "family": "Spectral Operator",
+      "model_variant": "dpot_volumeonly_control",
+      "checkpoint_file": "baselines/dpot/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/dpot/summary.json",
+        "baselines/dpot/normalizer.json"
+      ],
+      "params": 3882753,
+      "size_mb": 14.85,
+      "sha256": "ecac8fa14ec2373470a6e6a1d318268380a0342e6b8b36e3e549a38cb41700ba",
       "summary": {
-        "model": "dpot_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 38,
-        "best_validation_loss": 0.3835048820076584,
         "best_rollout_epoch": 4,
         "best_validation_rollout_balanced": 0.546703590932084,
-        "best_validation_rollout_relative_l2": 0.3345829213020197,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 35.79,
+        "test_avg_pre_rel_l2_pct": 74.29,
+        "test_mean_rel_l2_pct": 55.04
       }
     },
     {
       "arm": "fno",
-      "checkpoint_file": "final_baselines/fno/checkpoint_best_rollout.pt",
-      "size_mb": 304.51,
-      "sha256": "908604a427955d471360dca068cf8b13fcc0296a724bdde537e2d62357063e99",
-      "config": {
-        "model": "fno_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "FNO",
+      "family": "Spectral Operator",
+      "model_variant": "fno_volumeonly_control",
+      "checkpoint_file": "baselines/fno/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/fno/summary.json",
+        "baselines/fno/normalizer.json"
+      ],
+      "params": 13333188,
+      "size_mb": 101.5,
+      "sha256": "2b5d974825178216b8a37de32423fa653fd89fdb7c5289cd964005caf306cea6",
       "summary": {
-        "model": "fno_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 43,
-        "best_validation_loss": 0.3055352547160145,
         "best_rollout_epoch": 196,
         "best_validation_rollout_balanced": 0.42445692161516274,
-        "best_validation_rollout_relative_l2": 0.25476852807664674,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 26.1,
+        "test_avg_pre_rel_l2_pct": 59.07,
+        "test_mean_rel_l2_pct": 42.58
       }
     },
     {
       "arm": "gaot3d",
-      "checkpoint_file": "final_baselines/gaot3d/checkpoint_best_rollout.pt",
-      "size_mb": 128.87,
-      "sha256": "4e5b411ce2d45a2dc482c5086da2c8a861790167a3e361dc71588ae78f0da7f8",
-      "config": {
-        "model": "gaot3d_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "GAOT",
+      "family": "Transformer / Attention",
+      "model_variant": "gaot3d_volumeonly_control",
+      "checkpoint_file": "baselines/gaot3d/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/gaot3d/summary.json",
+        "baselines/gaot3d/normalizer.json"
+      ],
+      "params": 11247364,
+      "size_mb": 42.95,
+      "sha256": "d95d31217401b146b4179e363e281a542ecfe40e7db29b980b2883fc64a2f671",
       "summary": {
-        "model": "gaot3d_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 169,
-        "best_validation_loss": 0.49734656124555765,
         "best_rollout_epoch": 175,
         "best_validation_rollout_balanced": 0.5313946294630704,
-        "best_validation_rollout_relative_l2": 0.32888118949766854,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 32.5,
+        "test_avg_pre_rel_l2_pct": 69.3,
+        "test_mean_rel_l2_pct": 50.9
       }
     },
     {
       "arm": "gat",
-      "checkpoint_file": "final_baselines/gat/checkpoint_best_rollout.pt",
-      "size_mb": 12.35,
-      "sha256": "3a334037f522c209ad70bd973211f1deda69d0731e771822d572d30b438049e5",
-      "config": {
-        "model": "gat_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "GAT",
+      "family": "Graph / Mesh",
+      "model_variant": "gat_volumeonly_control",
+      "checkpoint_file": "baselines/gat/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/gat/summary.json",
+        "baselines/gat/normalizer.json"
+      ],
+      "params": 1078284,
+      "size_mb": 4.12,
+      "sha256": "3873ab62e55f1aa5940bd8c40b13341d07f617879f5ad731963f5b1379a54cea",
       "summary": {
-        "model": "gat_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 175,
-        "best_validation_loss": 0.3700594365918765,
         "best_rollout_epoch": 196,
         "best_validation_rollout_balanced": 0.6034644052636723,
-        "best_validation_rollout_relative_l2": 0.3942307663784057,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 38.52,
+        "test_avg_pre_rel_l2_pct": 75.07,
+        "test_mean_rel_l2_pct": 56.8
       }
     },
     {
       "arm": "gino",
-      "checkpoint_file": "final_baselines/gino/checkpoint_best_rollout.pt",
-      "size_mb": 310.35,
-      "sha256": "00aeb50e2602f4ef02ba384bf4605916259a07d316ee85a27b6c05ed332c8dc1",
-      "config": {
-        "model": "gino_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "GINO",
+      "family": "Spectral / Graph Operator",
+      "model_variant": "gino_volumeonly_control",
+      "checkpoint_file": "baselines/gino/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/gino/summary.json",
+        "baselines/gino/normalizer.json"
+      ],
+      "params": 13789468,
+      "size_mb": 103.44,
+      "sha256": "5220d8d9a900d07aacccc14a05d43a1f03836822c9f045fab201d6fba2e6dc55",
       "summary": {
-        "model": "gino_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 157,
-        "best_validation_loss": 0.7584078254676809,
         "best_rollout_epoch": 96,
         "best_validation_rollout_balanced": 0.5752118089530363,
-        "best_validation_rollout_relative_l2": 0.3392311840453426,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 33.58,
+        "test_avg_pre_rel_l2_pct": 80.0,
+        "test_mean_rel_l2_pct": 56.79
       }
     },
     {
       "arm": "gk_transformer",
-      "checkpoint_file": "final_baselines/gk_transformer/checkpoint_best_rollout.pt",
-      "size_mb": 3.77,
-      "sha256": "226c12adbce15f87e20a43771ec4e15279beab109172d5a6ddc9a4bb2150edda",
-      "config": {
-        "model": "gk_transformer_persistent_surface",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "Galerkin-Transformer",
+      "family": "Transformer / Attention",
+      "model_variant": "gk_transformer_persistent_surface",
+      "checkpoint_file": "baselines/gk_transformer/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/gk_transformer/summary.json",
+        "baselines/gk_transformer/normalizer.json"
+      ],
+      "params": 321508,
+      "size_mb": 1.25,
+      "sha256": "5c93247e46c3364e174a703a3506b3235a0d8c505ea32a3eafa26284429d1a0d",
       "summary": {
-        "model": "gk_transformer_persistent_surface",
-        "epochs_completed": 200,
-        "best_epoch": 108,
-        "best_validation_loss": 0.3431511975708557,
         "best_rollout_epoch": 10,
         "best_validation_rollout_balanced": 0.4952962591278168,
-        "best_validation_rollout_relative_l2": 0.25345715984706585,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 25.68,
+        "test_avg_pre_rel_l2_pct": 72.36,
+        "test_mean_rel_l2_pct": 49.02
       }
     },
     {
       "arm": "gnot",
-      "checkpoint_file": "final_baselines/gnot/checkpoint_best_rollout.pt",
-      "size_mb": 6.52,
-      "sha256": "97f8471211a272c5360aca4e3052d1392b1a6cceb00b2623fcd13aadca602144",
-      "config": {
-        "model": "gnot_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "GNOT",
+      "family": "Transformer / Attention",
+      "model_variant": "gnot_volumeonly_control",
+      "checkpoint_file": "baselines/gnot/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/gnot/summary.json",
+        "baselines/gnot/normalizer.json"
+      ],
+      "params": 554119,
+      "size_mb": 2.16,
+      "sha256": "9c6b79512676873aa44c2a1998c584e3fd0f66a7898f992133afeac45eb737c4",
       "summary": {
-        "model": "gnot_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 186,
-        "best_validation_loss": 0.3154871981649124,
         "best_rollout_epoch": 138,
         "best_validation_rollout_balanced": 0.4987689462520568,
-        "best_validation_rollout_relative_l2": 0.3446906491597537,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 34.4,
+        "test_avg_pre_rel_l2_pct": 63.02,
+        "test_mean_rel_l2_pct": 48.71
       }
     },
     {
       "arm": "gns_radius",
-      "checkpoint_file": "final_baselines/gns_radius/checkpoint_best_rollout.pt",
-      "size_mb": 27.24,
-      "sha256": "7931aeddc889efa801ea657f6114a00fd359bf85e14a9edd7e5c4237140c32a8",
-      "config": {
-        "model": "gns_radius_persistent_surface",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "GNS",
+      "family": "Graph / Mesh",
+      "model_variant": "gns_radius_persistent_surface",
+      "checkpoint_file": "baselines/gns_radius/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/gns_radius/summary.json",
+        "baselines/gns_radius/normalizer.json"
+      ],
+      "params": 2352260,
+      "size_mb": 9.05,
+      "sha256": "87d68229c95e9adb389e6a09c5df9f2aaa32558bc95a128d0a35d9d285e21b8e",
       "summary": {
-        "model": "gns_radius_persistent_surface",
-        "epochs_completed": 200,
-        "best_epoch": 183,
-        "best_validation_loss": 0.19699282237604743,
         "best_rollout_epoch": 166,
-        "best_validation_rollout_relative_l2": 0.22758292790506787,
-        "status": "completed"
+        "best_validation_rollout_balanced": null,
+        "test_avg_vel_rel_l2_pct": 23.4,
+        "test_avg_pre_rel_l2_pct": 53.11,
+        "test_mean_rel_l2_pct": 38.26
       }
     },
     {
       "arm": "graphvit",
-      "checkpoint_file": "final_baselines/graphvit/checkpoint_best_rollout.pt",
-      "size_mb": 123.17,
-      "sha256": "c9cbafde140b50cb9c547d64dcc18c6c0932191e6d2157ebb3799199313b7afe",
-      "config": {
-        "model": "graphvit_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "GraphViT",
+      "family": "Graph / Mesh",
+      "model_variant": "graphvit_volumeonly_control",
+      "checkpoint_file": "baselines/graphvit/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/graphvit/summary.json",
+        "baselines/graphvit/normalizer.json"
+      ],
+      "params": 10745732,
+      "size_mb": 41.04,
+      "sha256": "cf819da22077bede0a5d115d895b9cf3cca7d3a2ce9af2a2679d73e059f8632c",
       "summary": {
-        "model": "graphvit_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 193,
-        "best_validation_loss": 0.3008210995331818,
         "best_rollout_epoch": 69,
         "best_validation_rollout_balanced": 0.40542984608055455,
-        "best_validation_rollout_relative_l2": Infinity,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 23.66,
+        "test_avg_pre_rel_l2_pct": 57.05,
+        "test_mean_rel_l2_pct": 40.36
       }
     },
     {
       "arm": "linearno",
-      "checkpoint_file": "final_baselines/linearno/checkpoint_best_rollout.pt",
-      "size_mb": 38.32,
-      "sha256": "7a7841d4dacac33bcdb43e3c36d8f37da61d07179ab1c34da95c8df543252a58",
-      "config": {
-        "model": "linearno_persistent_surface",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "LinearNO",
+      "family": "Transformer / Attention",
+      "model_variant": "linearno_persistent_surface",
+      "checkpoint_file": "baselines/linearno/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/linearno/summary.json",
+        "baselines/linearno/normalizer.json"
+      ],
+      "params": 3334724,
+      "size_mb": 12.76,
+      "sha256": "1bf3c85d6524b28230fd9bcf5a9b0a24422bee3e9ece0dc361e8243798d7e7a1",
       "summary": {
-        "model": "linearno_persistent_surface",
-        "epochs_completed": 200,
-        "best_epoch": 196,
-        "best_validation_loss": 0.2960835766463148,
         "best_rollout_epoch": 177,
         "best_validation_rollout_balanced": 0.38212618610787,
-        "best_validation_rollout_relative_l2": 0.20529441135551998,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 20.81,
+        "test_avg_pre_rel_l2_pct": 55.16,
+        "test_mean_rel_l2_pct": 37.99
       }
     },
     {
       "arm": "mgn_radius",
-      "checkpoint_file": "final_baselines/mgn_radius/checkpoint_best_rollout.pt",
-      "size_mb": 27.03,
-      "sha256": "a3e34fe713cac6b0f02bbbd9824903971d20171dac50dae14ab4b1a5ad712800",
-      "config": {
-        "model": "mgn_radius_persistent_surface",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "MGN",
+      "family": "Graph / Mesh",
+      "model_variant": "mgn_radius_persistent_surface",
+      "checkpoint_file": "baselines/mgn_radius/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/mgn_radius/summary.json",
+        "baselines/mgn_radius/normalizer.json"
+      ],
+      "params": 2334084,
+      "size_mb": 8.98,
+      "sha256": "8abb4d5b9da92451afc1800a1a642eb29d57101b88ef9175a7387d7af726fd2e",
       "summary": {
-        "model": "mgn_radius_persistent_surface",
-        "epochs_completed": 200,
-        "best_epoch": 192,
-        "best_validation_loss": 0.2200294334132846,
         "best_rollout_epoch": 124,
-        "best_validation_rollout_relative_l2": 0.2117762034412335,
-        "status": "completed"
+        "best_validation_rollout_balanced": null,
+        "test_avg_vel_rel_l2_pct": 22.22,
+        "test_avg_pre_rel_l2_pct": 53.83,
+        "test_mean_rel_l2_pct": 38.02
       }
     },
     {
       "arm": "mspt",
-      "checkpoint_file": "final_baselines/mspt/checkpoint_best_rollout.pt",
-      "size_mb": 54.56,
-      "sha256": "0ef59073740441b526358e65e6b02dbc1b4f61eb6479e07f165836e0117d4328",
-      "config": {
-        "model": "mspt_persistent_surface",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "MSPT",
+      "family": "Transformer / Attention",
+      "model_variant": "mspt_persistent_surface",
+      "checkpoint_file": "baselines/mspt/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/mspt/summary.json",
+        "baselines/mspt/normalizer.json"
+      ],
+      "params": 4756740,
+      "size_mb": 18.18,
+      "sha256": "ad1846f6c2da6de5c8b5d2750c1812095f9d28f886e7eb36684c0008924d678f",
       "summary": {
-        "model": "mspt_persistent_surface",
-        "epochs_completed": 200,
-        "best_epoch": 186,
-        "best_validation_loss": 0.2426592546458147,
         "best_rollout_epoch": 175,
         "best_validation_rollout_balanced": 0.39047143372426424,
-        "best_validation_rollout_relative_l2": 0.22722567635893565,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 23.14,
+        "test_avg_pre_rel_l2_pct": 56.34,
+        "test_mean_rel_l2_pct": 39.74
       }
     },
     {
       "arm": "mwt",
-      "checkpoint_file": "final_baselines/mwt/checkpoint_best_rollout.pt",
-      "size_mb": 62.96,
-      "sha256": "5f9c79fffbd91dc6f2820a62bfc9e9f8f25187658ee8cd35ddba9711a5009363",
-      "config": {
-        "model": "mwt_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "MWT",
+      "family": "Spectral Operator",
+      "model_variant": "mwt_volumeonly_control",
+      "checkpoint_file": "baselines/mwt/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/mwt/summary.json",
+        "baselines/mwt/normalizer.json"
+      ],
+      "params": 2905164,
+      "size_mb": 21.0,
+      "sha256": "493cebfa6218b93522cd7397026da686fb15dc2af34512d6db6d3024c5e81ce9",
       "summary": {
-        "model": "mwt_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 58,
-        "best_validation_loss": 0.3016307530891137,
         "best_rollout_epoch": 39,
         "best_validation_rollout_balanced": 0.5504610898131941,
-        "best_validation_rollout_relative_l2": 0.44371185164522975,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 50.08,
+        "test_avg_pre_rel_l2_pct": 65.19,
+        "test_mean_rel_l2_pct": 57.64
       }
     },
     {
       "arm": "p3d",
-      "checkpoint_file": "final_baselines/p3d/checkpoint_best_rollout.pt",
-      "size_mb": 129.97,
-      "sha256": "8fb0434bed5581ba4dbd20c5abae85e07b724935d4fc2d845d3edfc84dd2763c",
-      "config": {
-        "model": "p3d_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "P3D",
+      "family": "Grid / Conv",
+      "model_variant": "p3d_volumeonly_control",
+      "checkpoint_file": "baselines/p3d/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/p3d/summary.json",
+        "baselines/p3d/normalizer.json"
+      ],
+      "params": 11457822,
+      "size_mb": 43.96,
+      "sha256": "b8621d9d9c39e35c6e68d559ab4fba801869c0181975d07ab36f574b88fe9dc9",
       "summary": {
-        "model": "p3d_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 51,
-        "best_validation_loss": 0.29486761171491493,
         "best_rollout_epoch": 117,
         "best_validation_rollout_balanced": 0.40144013608766693,
-        "best_validation_rollout_relative_l2": 0.25243064822653694,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 26.41,
+        "test_avg_pre_rel_l2_pct": 53.27,
+        "test_mean_rel_l2_pct": 39.84
       }
     },
     {
       "arm": "physgto",
-      "checkpoint_file": "final_baselines/physgto/checkpoint_best_rollout.pt",
-      "size_mb": 27.76,
-      "sha256": "544b326678fbdb059cf8c22e7de9d3405344e29d29e8665075106bdce07d5743",
-      "config": {
-        "model": "physgto_persistent_surface",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "PhysGTO",
+      "family": "Transformer / Attention",
+      "model_variant": "physgto_persistent_surface",
+      "checkpoint_file": "baselines/physgto/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/physgto/summary.json",
+        "baselines/physgto/normalizer.json"
+      ],
+      "params": 2409605,
+      "size_mb": 9.24,
+      "sha256": "4bdbbffc7a978b81d2e2f9552d8fa755ecb558e74e760d068cf0266de4064c08",
       "summary": {
-        "model": "physgto_persistent_surface",
-        "epochs_completed": 200,
-        "best_epoch": 151,
-        "best_validation_loss": 0.27525726776449333,
         "best_rollout_epoch": 192,
-        "best_validation_rollout_relative_l2": 0.2377154864907478,
-        "status": "completed"
+        "best_validation_rollout_balanced": null,
+        "test_avg_vel_rel_l2_pct": 23.57,
+        "test_avg_pre_rel_l2_pct": 64.4,
+        "test_mean_rel_l2_pct": 43.98
       }
     },
     {
       "arm": "transolver",
-      "checkpoint_file": "final_baselines/transolver/checkpoint_best_rollout.pt",
-      "size_mb": 17.46,
-      "sha256": "7cfbddc113461ef9aaf0b0550488831e6b5cad6e1ac0b139406e710940f58d2e",
-      "config": {
-        "model": "transolver_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "Transolver",
+      "family": "Transformer / Attention",
+      "model_variant": "transolver_volumeonly_control",
+      "checkpoint_file": "baselines/transolver/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/transolver/summary.json",
+        "baselines/transolver/normalizer.json"
+      ],
+      "params": 1507908,
+      "size_mb": 5.81,
+      "sha256": "d698a977ccde60faa61bca7494afe0c7a5855f793f1dd259092267533814481d",
       "summary": {
-        "model": "transolver_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 183,
-        "best_validation_loss": 0.3049947828734193,
         "best_rollout_epoch": 82,
         "best_validation_rollout_balanced": 0.4147758522548346,
-        "best_validation_rollout_relative_l2": 0.22773652821600374,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 23.28,
+        "test_avg_pre_rel_l2_pct": 61.79,
+        "test_mean_rel_l2_pct": 42.53
       }
     },
     {
       "arm": "unet",
-      "checkpoint_file": "final_baselines/unet/checkpoint_best_rollout.pt",
-      "size_mb": 41.44,
-      "sha256": "cd6ee9d77915a66d5ba0ad653f6d3669b132b8d1f2b5491d61e2889b2d6c475f",
-      "config": {
-        "model": "unet_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "U-Net",
+      "family": "Grid / Conv",
+      "model_variant": "unet_volumeonly_control",
+      "checkpoint_file": "baselines/unet/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/unet/summary.json",
+        "baselines/unet/normalizer.json"
+      ],
+      "params": 3596948,
+      "size_mb": 13.79,
+      "sha256": "76dcf5bb58a9eee094ddaad8337a865f1e46580edfb739cacce03c738d9cfe64",
       "summary": {
-        "model": "unet_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 199,
-        "best_validation_loss": 0.2246245539077476,
         "best_rollout_epoch": 158,
         "best_validation_rollout_balanced": 0.3468189908712566,
-        "best_validation_rollout_relative_l2": 0.2058960536901815,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 21.33,
+        "test_avg_pre_rel_l2_pct": 48.12,
+        "test_mean_rel_l2_pct": 34.73
       }
     },
     {
       "arm": "uno",
-      "checkpoint_file": "final_baselines/uno/checkpoint_best_rollout.pt",
-      "size_mb": 34.49,
-      "sha256": "1958af8b65e3b7e1e427c6e4afd6f407d779fdacdb0cfca75db01917213563c3",
-      "config": {
-        "model": "uno_volumeonly_control",
-        "dataset": "RoboCFD-4D Base (52x18x34, 50 frames, 31824 points)",
-        "seed": 17,
-        "epochs": 200
-      },
+      "display_name": "UNO",
+      "family": "Spectral Operator",
+      "model_variant": "uno_volumeonly_control",
+      "checkpoint_file": "baselines/uno/checkpoint_best_rollout.pt",
+      "aux_files": [
+        "baselines/uno/summary.json",
+        "baselines/uno/normalizer.json"
+      ],
+      "params": 1549252,
+      "size_mb": 11.49,
+      "sha256": "b3138d05c232401cce4089fdd2fbd0582dba16327716a1f0e8fe89966ff09e4d",
       "summary": {
-        "model": "uno_volumeonly_control",
-        "epochs_completed": 200,
-        "best_epoch": 108,
-        "best_validation_loss": 0.35884949890505363,
         "best_rollout_epoch": 125,
         "best_validation_rollout_balanced": 1.0130470058023218,
-        "best_validation_rollout_relative_l2": 0.5040220241224461,
-        "status": "completed"
+        "test_avg_vel_rel_l2_pct": 55.86,
+        "test_avg_pre_rel_l2_pct": 188.72,
+        "test_mean_rel_l2_pct": 122.29
       }
     }
   ]

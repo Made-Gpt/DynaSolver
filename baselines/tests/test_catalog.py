@@ -11,11 +11,12 @@ BASELINES_ROOT = Path(__file__).resolve().parents[1]
 def test_checkpoints_catalog_schema() -> None:
     path = BASELINES_ROOT / "metadata" / "checkpoints.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["schema_version"] == 2
+    assert data["schema_version"] == 3
     assert data["modelscope_repo"] == "Made-QianRui/Dynasolver_Baselines"
     ds = data["dynasolver"]
     assert len(ds["sha256"]) == 64
-    assert ds["checkpoint_file"] == "dynasolver/ours_s32/checkpoint_best_rollout.pt"
+    assert ds["checkpoint_file"] == "dynasolver/checkpoint_best_rollout.pt"
+    assert ds["params"] == 8_620_380
 
     ckpts = data["checkpoints"]
     assert len(ckpts) == 23
@@ -26,7 +27,8 @@ def test_checkpoints_catalog_schema() -> None:
         arms.add(arm)
         assert len(item["sha256"]) == 64
         assert item["size_mb"] > 0
-        assert item["checkpoint_file"].startswith(f"final_baselines/{arm}/")
+        assert item["params"] > 0
+        assert item["checkpoint_file"] == f"baselines/{arm}/checkpoint_best_rollout.pt"
 
 
 def test_source_lock_schema() -> None:

@@ -2,20 +2,21 @@
 """Download and SHA-256 verify DynaSolver & 23-baseline weights from ModelScope.
 
 All pretrained checkpoints for RoboCFD-4D Base (52x18x34, 50 frames) are hosted
-on ModelScope (international endpoint) at:
+on ModelScope (international endpoint) in a clean two-folder layout
+(``dynasolver/`` and ``baselines/<arm>/``) at:
     https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines
 
 Examples:
-    # List available checkpoints and sizes
+    # List available checkpoints, parameter counts, paper Mean L2, and sizes
     python scripts/download_checkpoints.py --list
 
-    # Download only the flagship DynaSolver checkpoint (33 MB)
-    python scripts/download_checkpoints.py --model dynasolver --out-dir "$DYNASOLVER_DATA/checkpoints"
+    # Download only the flagship DynaSolver checkpoint (33.0 MB)
+    python scripts/download_checkpoints.py --model dynasolver --verify --out-dir "$DYNASOLVER_DATA/checkpoints"
 
     # Download selected baselines
-    python scripts/download_checkpoints.py --model unet dilresnet linearno fno --out-dir "$DYNASOLVER_DATA/checkpoints"
+    python scripts/download_checkpoints.py --model unet dilresnet linearno fno --verify --out-dir "$DYNASOLVER_DATA/checkpoints"
 
-    # Download everything (DynaSolver + all 23 baselines, ~1.7 GB) and verify SHA-256
+    # Download everything (DynaSolver + all 23 baselines, ~594 MB) and verify SHA-256
     python scripts/download_checkpoints.py --all --verify --out-dir "$DYNASOLVER_DATA/checkpoints"
 """
 
@@ -26,7 +27,6 @@ import hashlib
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +51,6 @@ def download_patterns(repo_id: str, patterns: list[str], out_dir: Path, endpoint
     env["MODELSCOPE_ENDPOINT"] = endpoint
     env["MODELSCOPE_DOMAIN"] = endpoint.replace("https://", "").replace("http://", "")
 
-    # Prefer Python SDK directly when importable; fall back to `modelscope` CLI.
     try:
         os.environ["MODELSCOPE_ENDPOINT"] = endpoint
         from modelscope.hub.snapshot_download import snapshot_download
@@ -83,7 +82,7 @@ def verify_files(catalog: dict, selected: list[str], out_dir: Path) -> int:
         else:
             got = sha256_file(target)
             if got == ds["sha256"]:
-                print(f"[OK]      dynasolver ({ds['size_mb']:.2f} MB) {got[:16]}...")
+                print(f"[OK]      dynasolver          ({ds['size_mb']:6.2f} MB) {got[:16]}...")
             else:
                 print(f"[MISMATCH] dynasolver: expected {ds['sha256']}, got {got}")
                 failures += 1
@@ -100,7 +99,7 @@ def verify_files(catalog: dict, selected: list[str], out_dir: Path) -> int:
         else:
             got = sha256_file(target)
             if got == item["sha256"]:
-                print(f"[OK]      {name:18s} ({item['size_mb']:6.2f} MB) {got[:16]}...")
+                print(f"[OK]      {name:18s}  ({item['size_mb']:6.2f} MB) {got[:16]}...")
             else:
                 print(f"[MISMATCH] {name}: expected {item['sha256']}, got {got}")
                 failures += 1
@@ -113,10 +112,10 @@ def main() -> int:
     valid_names = ["dynasolver"] + all_arms
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--list", action="store_true", help="List available checkpoints and sizes.")
+    parser.add_argument("--list", action="store_true", help="List available checkpoints, metrics, and sizes.")
     parser.add_argument("--model", nargs="+", choices=valid_names, help="One or more model/arm names to download.")
     parser.add_argument("--all", action="store_true", help="Download DynaSolver flagship + all 23 baselines.")
-    parser.add_argument("--verify", action="store_true", help="Verify SHA-256 checksums after download (or verify existing files with --verify-only).")
+    parser.add_argument("--verify", action="store_true", help="Verify SHA-256 checksums after download.")
     parser.add_argument("--verify-only", action="store_true", help="Only verify already-downloaded files without downloading.")
     parser.add_argument(
         "--out-dir",
@@ -130,11 +129,19 @@ def main() -> int:
     if args.list:
         ds = catalog["dynasolver"]
         print(f"ModelScope repo: {catalog['modelscope_url']}\n")
-        print(f"  {'dynasolver':18s}  {ds['size_mb']:6.2f} MB  {ds['checkpoint_file']}  (flagship S=32, W=4)")
-        for item in catalog["checkpoints"]:
-            print(f"  {item['arm']:18s}  {item['size_mb']:6.2f} MB  {item['checkpoint_file']}")
+        print(f"  {'Model / Arm':18s}  {'Mean L2':>8s}  {'Params':>7s}  {'Size':>9s}  Path")
+        print(f"  {'-'*18}  {'-'*8}  {'-'*7}  {'-'*9}  {'-'*42}")
+        print(
+            f"  {'dynasolver':18s}  {ds['summary']['test_mean_rel_l2_pct']:7.2f}%  "
+            f"{ds['params']/1e6:6.2f}M  {ds['size_mb']:6.2f} MB  {ds['checkpoint_file']}"
+        )
+        for item in sorted(catalog["checkpoints"], key=lambda x: x["summary"]["test_mean_rel_l2_pct"]):
+            print(
+                f"  {item['arm']:18s}  {item['summary']['test_mean_rel_l2_pct']:7.2f}%  "
+                f"{item['params']/1e6:6.2f}M  {item['size_mb']:6.2f} MB  {item['checkpoint_file']}"
+            )
         total = ds["size_mb"] + catalog["total_baseline_size_mb"]
-        print(f"\nTotal: 1 flagship + {len(all_arms)} baselines ({total:.1f} MB)")
+        print(f"\nTotal: 1 flagship + {len(all_arms)} baselines ({total:.2f} MB, weights-only plain PyTorch tensors)")
         return 0
 
     selected = valid_names if args.all else (args.model or [])
@@ -145,10 +152,10 @@ def main() -> int:
     if not args.verify_only:
         patterns = ["checkpoints.json"]
         if "dynasolver" in selected:
-            patterns.append("dynasolver/ours_s32/*")
+            patterns.append("dynasolver/*")
         for name in selected:
             if name != "dynasolver":
-                patterns.append(f"final_baselines/{name}/*")
+                patterns.append(f"baselines/{name}/*")
         download_patterns(catalog["modelscope_repo"], patterns, args.out_dir, args.endpoint)
 
     if args.verify or args.verify_only:

@@ -62,14 +62,14 @@
 - **Single-Pass Dual-Stream Token Operator:** Replaces per-layer point–token slicing with a single **Fast Slice / Fast Deslice** envelope around $L=8$ dual-branch (**Surface & Volume**) spatio-temporal blocks (intra-domain self-attention + asymmetric surface–volume cross-attention + block-causal temporal attention with RoPE).
 - **Replay-Augmented Parallel Training (RAPT):** Decouples autoregressive rollout generation from parallel block-causal dense supervision, delivering **~4.7× faster training** than sequential unrolling while suppressing long-horizon exposure bias.
 - **Strong Long-Horizon Accuracy:** Achieves **30.76% Mean Rel-$L_2$** on RoboCFD-4D Base — a **−11.4%** relative error reduction over the strongest learned baseline (`U-Net`, 34.73%) and **−25.1%** over `Persistence` (41.09%).
-- **Turnkey Open-Source Ecosystem:** Full DynaSolver code, unified **23-baseline suite** ([`baselines/`](baselines/README.md)), **RoboCFD-4D** dataset ([ModelScope](https://modelscope.ai/datasets/Made-QianRui/RoboCFD-4D)), **pretrained Model Zoo** ([`Made-QianRui/Dynasolver_Baselines`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines)) with SHA-256 verification, and a 30-second zero-download CPU smoke demo.
+- **Turnkey Open-Source Ecosystem:** Full DynaSolver code, unified **23-baseline suite** ([`baselines/`](baselines/README.md)), **RoboCFD-4D** dataset ([ModelScope](https://modelscope.ai/datasets/Made-QianRui/RoboCFD-4D)), **24 verified pretrained checkpoints** ([`Made-QianRui/Dynasolver_Baselines`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines)) in a clean two-folder layout (`dynasolver/` & `baselines/`), and a 30-second zero-download CPU smoke demo.
 
 ## Release Status
 
 - [x] Core DynaSolver architecture (`surface_volume_latent` & `unified_latent`), RAPT training, balanced nondim Rel-$L_2$ loss, and unit test suite
 - [x] **[RoboCFD-4D](https://modelscope.ai/datasets/Made-QianRui/RoboCFD-4D)** dataset on ModelScope (`processed/52_18_34/base`, `mini`, and `raw` 23 articulated robot descriptions)
 - [x] Unified **23-baseline** training & rollout evaluation suite ([`baselines/`](baselines/README.md)) + pinned upstream vendor lock
-- [x] **Pretrained Model Zoo** at **[Made-QianRui/Dynasolver_Baselines](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines)** (flagship DynaSolver + all 23 RoboCFD-4D Base baselines) with automated downloader (`scripts/download_checkpoints.py`) and SHA-256 catalog
+- [x] **Pretrained Model Zoo** at **[Made-QianRui/Dynasolver_Baselines](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines)** (`dynasolver/` + `baselines/<arm>/`, **594 MB total** weights-only plain PyTorch checkpoints) with SHA-256 verification
 - [x] Zero-download end-to-end synthetic dataset smoke demo (`scripts/make_toy_dataset.py`)
 
 ---
@@ -94,54 +94,90 @@ To bridge train–inference exposure bias without the sequential cost of dense b
 
 ---
 
-## Main Results on RoboCFD-4D Base
+## Main Results & Pretrained Model Zoo (RoboCFD-4D Base)
 
-Full-rollout relative $L_2$ error (%) in nondimensional space across selected autoregressive steps and full-trajectory averages (Table 2 of the paper; 50 frames, $31{,}824$ points; lower is better):
+Full-rollout relative $L_2$ errors (%) in nondimensional space on **RoboCFD-4D Base** (Table 2 of the paper; 84 test trajectories, 50 frames, $31{,}824$ points; lower is better; $\text{Mean } L_2 = \tfrac{1}{2}(\text{Avg. Vel} + \text{Avg. Pre})$). **Bold** = best learned method; <u>underlined</u> = second-best; *Persistence* is excluded from ranking.
 
-| Method | Vel $L_2$ (t=1) ↓ | Vel $L_2$ (t=18) ↓ | Vel $L_2$ (t=48) ↓ | Pre $L_2$ (t=18) ↓ | Pre $L_2$ (t=48) ↓ | Avg. Vel $L_2$ ↓ | Avg. Pre $L_2$ ↓ | **Mean $L_2$ ↓** |
-|--------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Persistence *(ref.)* | 11.90 | 23.49 | 24.61 | 56.58 | 66.16 | 23.09 | 59.09 | 41.09 |
-| FNO | 9.59 | 25.22 | 33.30 | 59.23 | 68.73 | 26.10 | 59.07 | 42.58 |
-| Transolver | 10.51 | 22.81 | 27.35 | 62.06 | 71.64 | 23.28 | 61.79 | 42.53 |
-| GraphViT | 5.80 | 23.89 | 27.75 | 56.20 | 65.97 | 23.66 | 57.05 | 40.36 |
-| P3D | 7.99 | 25.94 | 32.09 | 54.05 | 57.50 | 26.41 | 53.27 | 39.84 |
-| MSPT | 7.28 | 23.30 | 27.27 | 55.80 | 66.76 | 23.14 | 56.34 | 39.74 |
-| GNS | 5.43 | 24.07 | 27.89 | 53.88 | 62.89 | 23.40 | 53.11 | 38.26 |
-| AB-UPT | 17.67 | 23.20 | 24.03 | 55.15 | 54.28 | 23.00 | 53.44 | 38.22 |
-| MGN | **4.90** | 22.24 | 27.31 | 53.76 | 67.52 | 22.22 | 53.83 | 38.02 |
-| LinearNO | 10.37 | 21.15 | 22.51 | 56.45 | 59.55 | 20.81 | 55.16 | 37.99 |
-| DilResNet | 7.16 | 23.55 | 24.98 | 51.94 | 51.90 | 22.57 | 49.52 | 36.05 |
-| U-Net | 5.58 | 22.60 | 23.94 | 49.83 | 53.39 | 21.33 | 48.12 | 34.73 |
-| **DynaSolver (Ours)** | 9.96 | **18.45** | **19.24** | **43.41** | **45.50** | **18.20** | **43.33** | **30.76** |
+Every learned row links directly to its exact **weights-only pretrained checkpoint** (verified bit-for-bit against the reported Table 2 rollout evaluation) hosted on ModelScope International at **[Made-QianRui/Dynasolver_Baselines](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines)** (`dynasolver/` & `baselines/<arm>/`, **594 MB total**; SHA-256 digests in [`baselines/metadata/checkpoints.json`](baselines/metadata/checkpoints.json)):
 
-> For full 23-baseline code, training/evaluation scripts, pinned upstream commits, and checkpoint SHA-256 hashes, see [`baselines/README.md`](baselines/README.md).
+| Method | Vel@1 ↓ | Vel@18 ↓ | Vel@48 ↓ | Pre@18 ↓ | Pre@48 ↓ | Avg. Vel ↓ | Avg. Pre ↓ | **Mean $L_2$ ↓** | Params | Checkpoint (ModelScope) |
+|--------|:-------:|:--------:|:--------:|:--------:|:--------:|:----------:|:----------:|:----------------:|:------:|-------------------------|
+| UNO | 12.32 | 29.47 | 260.75 | 74.21 | 1183.27 | 55.86 | 188.72 | 122.29 | 1.55M | [`uno`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/uno/checkpoint_best_rollout.pt) (11.5 MB) |
+| MWT | 9.02 | 44.46 | 75.29 | 67.12 | 75.48 | 50.08 | 65.19 | 57.64 | 2.91M | [`mwt`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/mwt/checkpoint_best_rollout.pt) (21.0 MB) |
+| GAT | 13.06 | 37.12 | 47.39 | 76.46 | 84.51 | 38.52 | 75.07 | 56.80 | 1.08M | [`gat`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gat/checkpoint_best_rollout.pt) (4.1 MB) |
+| GINO | 28.80 | 33.15 | 35.81 | 79.99 | 83.49 | 33.58 | 80.00 | 56.79 | 13.79M | [`gino`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gino/checkpoint_best_rollout.pt) (103.4 MB) |
+| DPOT | 11.96 | 29.84 | 56.63 | 64.15 | 104.77 | 35.79 | 74.29 | 55.04 | 3.88M | [`dpot`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/dpot/checkpoint_best_rollout.pt) (14.8 MB) |
+| CNO | 9.70 | 35.14 | 39.05 | 72.47 | 78.18 | 34.29 | 70.19 | 52.24 | 9.76M | [`cno`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/cno/checkpoint_best_rollout.pt) (37.3 MB) |
+| GAOT | 17.65 | 32.15 | 38.51 | 69.34 | 77.55 | 32.50 | 69.30 | 50.90 | 11.25M | [`gaot3d`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gaot3d/checkpoint_best_rollout.pt) (43.0 MB) |
+| Galerkin-Transformer | 11.32 | 24.16 | 32.49 | 63.71 | 99.12 | 25.68 | 72.36 | 49.02 | 0.32M | [`gk_transformer`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gk_transformer/checkpoint_best_rollout.pt) (1.2 MB) |
+| GNOT | 11.01 | 27.20 | 52.05 | 63.21 | 75.53 | 34.40 | 63.02 | 48.71 | 0.55M | [`gnot`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gnot/checkpoint_best_rollout.pt) (2.2 MB) |
+| PhysGTO | 8.10 | 24.04 | 26.05 | 64.69 | 74.12 | 23.57 | 64.40 | 43.98 | 2.41M | [`physgto`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/physgto/checkpoint_best_rollout.pt) (9.2 MB) |
+| FNO | 9.59 | 25.22 | 33.30 | 59.23 | 68.73 | 26.10 | 59.07 | 42.58 | 13.33M | [`fno`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/fno/checkpoint_best_rollout.pt) (101.5 MB) |
+| Transolver | 10.51 | 22.81 | 27.35 | 62.06 | 71.64 | 23.28 | 61.79 | 42.53 | 1.51M | [`transolver`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/transolver/checkpoint_best_rollout.pt) (5.8 MB) |
+| BSMS | 7.33 | 23.89 | 29.74 | 56.74 | 70.12 | 24.17 | 57.35 | 40.76 | 0.58M | [`bsms`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/bsms/checkpoint_best_rollout.pt) (2.2 MB) |
+| GraphViT | 5.80 | 23.89 | 27.75 | 56.20 | 65.97 | 23.66 | 57.05 | 40.36 | 10.75M | [`graphvit`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/graphvit/checkpoint_best_rollout.pt) (41.0 MB) |
+| P3D | 7.99 | 25.94 | 32.09 | 54.05 | 57.50 | 26.41 | 53.27 | 39.84 | 11.46M | [`p3d`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/p3d/checkpoint_best_rollout.pt) (44.0 MB) |
+| DeepONet | 20.06 | 22.62 | 23.86 | 57.84 | 58.18 | 22.64 | 56.86 | 39.75 | 3.50M | [`deeponet_official`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/deeponet_official/checkpoint_best_rollout.pt) (13.4 MB) |
+| MSPT | 7.28 | 23.30 | 27.27 | 55.80 | 66.76 | 23.14 | 56.34 | 39.74 | 4.76M | [`mspt`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/mspt/checkpoint_best_rollout.pt) (18.2 MB) |
+| GNS | <u>5.43</u> | 24.07 | 27.89 | 53.88 | 62.89 | 23.40 | 53.11 | 38.26 | 2.35M | [`gns_radius`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/gns_radius/checkpoint_best_rollout.pt) (9.1 MB) |
+| AB-UPT | 17.67 | 23.20 | 24.03 | 55.15 | 54.28 | 23.00 | 53.44 | 38.22 | 8.79M | [`abupt`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/abupt/checkpoint_best_rollout.pt) (33.6 MB) |
+| MGN | **4.90** | 22.24 | 27.31 | 53.76 | 67.52 | 22.22 | 53.83 | 38.02 | 2.33M | [`mgn_radius`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/mgn_radius/checkpoint_best_rollout.pt) (9.0 MB) |
+| LinearNO | 10.37 | <u>21.15</u> | <u>22.51</u> | 56.45 | 59.55 | <u>20.81</u> | 55.16 | 37.99 | 3.33M | [`linearno`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/linearno/checkpoint_best_rollout.pt) (12.8 MB) |
+| DilResNet | 7.16 | 23.55 | 24.98 | 51.94 | <u>51.90</u> | 22.57 | 49.52 | 36.05 | 2.33M | [`dilresnet`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/dilresnet/checkpoint_best_rollout.pt) (8.9 MB) |
+| U-Net | 5.58 | 22.60 | 23.94 | <u>49.83</u> | 53.39 | 21.33 | <u>48.12</u> | <u>34.73</u> | 3.60M | [`unet`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/baselines/unet/checkpoint_best_rollout.pt) (13.8 MB) |
+| Persistence *(ref.)* | *11.90* | *23.49* | *24.61* | *56.58* | *66.16* | *23.09* | *59.09* | *41.09* | — | — *(non-parametric)* |
+| **DynaSolver (Ours)** | 9.96 | **18.45** | **19.24** | **43.41** | **45.50** | **18.20** | **43.33** | **30.76** | **8.62M** | [`dynasolver`](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines/resolve/master/dynasolver/checkpoint_best_rollout.pt) (33.0 MB) |
 
----
+<details>
+<summary><b>Full Per-Horizon Breakdown — All 15 Columns (Paper Table 2: Steps 1, 8, 18, 28, 38, 48)</b></summary>
 
-## Pretrained Model Zoo (ModelScope)
+| Method | V@1 | V@8 | V@18 | V@28 | V@38 | V@48 | P@1 | P@8 | P@18 | P@28 | P@38 | P@48 | Avg. Vel | Avg. Pre | **Mean $L_2$** |
+|--------|:---:|:---:|:----:|:----:|:----:|:----:|:---:|:---:|:----:|:----:|:----:|:----:|:--------:|:--------:|:--------------:|
+| UNO | 12.32 | 22.51 | 29.47 | 35.94 | 51.52 | 260.75 | 29.52 | 52.59 | 74.21 | 85.21 | 137.06 | 1183.27 | 55.86 | 188.72 | 122.29 |
+| MWT | 9.02 | 24.04 | 44.46 | 57.03 | 68.85 | 75.29 | 25.45 | 51.44 | 67.12 | 70.48 | 74.73 | 75.48 | 50.08 | 65.19 | 57.64 |
+| GAT | 13.06 | 28.77 | 37.12 | 42.82 | 46.09 | 47.39 | 33.55 | 66.14 | 76.46 | 78.32 | 83.87 | 84.51 | 38.52 | 75.07 | 56.80 |
+| GINO | 28.80 | 31.57 | 33.15 | 34.31 | 35.13 | 35.81 | 69.96 | 76.58 | 79.99 | 81.09 | 82.44 | 83.49 | 33.58 | 80.00 | 56.79 |
+| DPOT | 11.96 | 24.87 | 29.84 | 36.57 | 45.10 | 56.63 | 34.02 | 61.40 | 64.15 | 75.59 | 87.57 | 104.77 | 35.79 | 74.29 | 55.04 |
+| CNO | 9.70 | 30.14 | 35.14 | 37.11 | 38.11 | 39.05 | 28.37 | 60.34 | 72.47 | 75.59 | 77.73 | 78.18 | 34.29 | 70.19 | 52.24 |
+| GAOT | 17.65 | 26.01 | 32.15 | 35.21 | 36.96 | 38.51 | 44.57 | 58.54 | 69.34 | 72.85 | 76.85 | 77.55 | 32.50 | 69.30 | 50.90 |
+| Galerkin-Transformer | 11.32 | 21.35 | 24.16 | 27.04 | 29.50 | 32.49 | 35.49 | 56.79 | 63.71 | 74.85 | 87.08 | 99.12 | 25.68 | 72.36 | 49.02 |
+| GNOT | 11.01 | 21.15 | 27.20 | 37.74 | 46.11 | 52.05 | 29.27 | 50.78 | 63.21 | 66.09 | 72.86 | 75.53 | 34.40 | 63.02 | 48.71 |
+| PhysGTO | 8.10 | 20.84 | 24.04 | 25.70 | 25.88 | 26.05 | 28.29 | 53.70 | 64.69 | 69.07 | 72.69 | 74.12 | 23.57 | 64.40 | 43.98 |
+| FNO | 9.59 | 19.98 | 25.22 | 28.27 | 30.62 | 33.30 | 29.45 | 48.49 | 59.23 | 62.95 | 66.83 | 68.73 | 26.10 | 59.07 | 42.58 |
+| Transolver | 10.51 | 20.06 | 22.81 | 24.73 | 25.97 | 27.35 | 28.84 | 49.81 | 62.06 | 65.30 | 70.37 | 71.64 | 23.28 | 61.79 | 42.53 |
+| BSMS | 7.33 | 19.36 | 23.89 | 26.27 | 28.15 | 29.74 | 24.95 | 45.64 | 56.74 | 59.81 | 67.77 | 70.12 | 24.17 | 57.35 | 40.76 |
+| GraphViT | 5.80 | 19.71 | 23.89 | 26.06 | 27.05 | 27.75 | 23.77 | 53.06 | 56.20 | 60.28 | 62.13 | 65.97 | 23.66 | 57.05 | 40.36 |
+| P3D | 7.99 | 20.75 | 25.94 | 29.07 | 30.88 | 32.09 | 25.92 | 46.31 | 54.05 | 56.78 | 58.45 | 57.50 | 26.41 | 53.27 | 39.84 |
+| DeepONet | 20.06 | 21.87 | 22.62 | 22.76 | 23.02 | 23.86 | 48.17 | 54.32 | 57.84 | 57.21 | 58.68 | 58.18 | 22.64 | 56.86 | 39.75 |
+| MSPT | 7.28 | 19.27 | 23.30 | 25.13 | 26.29 | 27.27 | 22.63 | 45.56 | 55.80 | 61.32 | 64.34 | 66.76 | 23.14 | 56.34 | 39.74 |
+| GNS | <u>5.43</u> | 18.83 | 24.07 | 25.85 | 26.95 | 27.89 | <u>22.34</u> | 43.98 | 53.88 | 56.04 | 60.59 | 62.89 | 23.40 | 53.11 | 38.26 |
+| AB-UPT | 17.67 | 21.67 | 23.20 | 23.98 | 23.94 | 24.03 | 40.18 | 51.14 | 55.15 | 54.40 | 55.47 | 54.28 | 23.00 | 53.44 | 38.22 |
+| MGN | **4.90** | **17.07** | 22.24 | 24.83 | 26.19 | 27.31 | **21.72** | 43.67 | 53.76 | 56.27 | 61.80 | 67.52 | 22.22 | 53.83 | 38.02 |
+| LinearNO | 10.37 | 19.20 | <u>21.15</u> | <u>21.95</u> | <u>22.29</u> | <u>22.51</u> | 27.87 | 48.79 | 56.45 | 57.88 | 60.68 | 59.55 | <u>20.81</u> | 55.16 | 37.99 |
+| DilResNet | 7.16 | 19.60 | 23.55 | 24.55 | 24.88 | 24.98 | 25.02 | 44.07 | 51.94 | 52.46 | 53.25 | <u>51.90</u> | 22.57 | 49.52 | 36.05 |
+| U-Net | 5.58 | <u>17.30</u> | 22.60 | 23.86 | 24.02 | 23.94 | 22.67 | **40.94** | <u>49.83</u> | <u>51.74</u> | <u>53.19</u> | 53.39 | 21.33 | <u>48.12</u> | <u>34.73</u> |
+| Persistence *(ref.)* | *11.90* | *23.19* | *23.49* | *23.82* | *23.81* | *24.61* | *35.04* | *61.84* | *56.58* | *61.72* | *60.71* | *66.16* | *23.09* | *59.09* | *41.09* |
+| **DynaSolver (Ours)** | 9.96 | 17.39 | **18.45** | **18.95** | **19.16** | **19.24** | 23.81 | <u>41.14</u> | **43.41** | **44.79** | **46.41** | **45.50** | **18.20** | **43.33** | **30.76** |
 
-All RoboCFD-4D Base (`52×18×34`, 50 frames) pretrained checkpoints — **flagship DynaSolver (`S=32, W=4`)** and **all 23 baselines** — are hosted on ModelScope International at **[Made-QianRui/Dynasolver_Baselines](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines)** (with exact SHA-256 digests in [`baselines/metadata/checkpoints.json`](baselines/metadata/checkpoints.json)):
-
-| Pack | Path in ModelScope Repo | Size | Config |
-|------|-------------------------|:----:|--------|
-| **DynaSolver Flagship (`S=32, W=4`)** | `dynasolver/ours_s32/checkpoint_best_rollout.pt` | 33.0 MB | [`configs/dynasolver_s32_robocfd4d_base.yaml`](configs/dynasolver_s32_robocfd4d_base.yaml) |
-| **23 RoboCFD-4D Baselines** | `final_baselines/<arm>/checkpoint_best_rollout.pt` | 1.66 GB | [`baselines/README.md`](baselines/README.md) |
+</details>
 
 ### Download & Verify Checkpoints
+
+All 24 checkpoints are stored as plain PyTorch weights-only tensors (no optimizer bloat or custom pickle dependencies; loadable directly via `torch.load`).
 
 ```bash
 export DYNASOLVER_DATA=/path/to/your/data_root
 pip install modelscope
 
-# List all 24 checkpoints and sizes
+# List all 24 checkpoints, verified Mean L2, parameter counts, and sizes
 python scripts/download_checkpoints.py --list
 
-# Download & SHA-256 verify flagship DynaSolver (33 MB)
+# Download & SHA-256 verify flagship DynaSolver (33.0 MB) -> $DYNASOLVER_DATA/checkpoints/dynasolver/
 python scripts/download_checkpoints.py --model dynasolver --verify \
   --out-dir "$DYNASOLVER_DATA/checkpoints"
 
-# Download specific baselines (or pass --all for all 24 checkpoints)
-python scripts/download_checkpoints.py --model unet dilresnet linearno fno --verify \
+# Download specific baselines (or pass --all for DynaSolver + all 23 baselines, 594 MB total)
+python scripts/download_checkpoints.py --model unet dilresnet linearno mgn_radius --verify \
   --out-dir "$DYNASOLVER_DATA/checkpoints"
 ```
 
@@ -151,13 +187,22 @@ python scripts/download_checkpoints.py --model unet dilresnet linearno fno --ver
 > **Important:** Both `RoboCFD-4D` and `Dynasolver_Baselines` are hosted on **ModelScope International (`www.modelscope.ai`)**. Set `MODELSCOPE_ENDPOINT=https://www.modelscope.ai` when using the `modelscope` CLI or SDK.
 
 ```bash
+# Flagship DynaSolver (33.0 MB)
 MODELSCOPE_ENDPOINT=https://www.modelscope.ai \
 modelscope download --model Made-QianRui/Dynasolver_Baselines \
-  --include "dynasolver/ours_s32/*" \
+  --include "dynasolver/*" \
+  --local_dir "$DYNASOLVER_DATA/checkpoints"
+
+# Single baseline (e.g., U-Net)
+MODELSCOPE_ENDPOINT=https://www.modelscope.ai \
+modelscope download --model Made-QianRui/Dynasolver_Baselines \
+  --include "baselines/unet/*" \
   --local_dir "$DYNASOLVER_DATA/checkpoints"
 ```
 
 </details>
+
+> For full 23-baseline training/evaluation commands and pinned upstream vendor commits, see [`baselines/README.md`](baselines/README.md).
 
 ---
 
@@ -248,7 +293,7 @@ See [`docs/DATA.md`](docs/DATA.md) for the complete HDF5/Manifest/Normalizer sch
 source scripts/env.sh
 
 python -u scripts/eval_waterlily20_rollout_vp.py \
-  --run-dir "$DYNASOLVER_DATA/checkpoints/dynasolver/ours_s32" \
+  --run-dir "$DYNASOLVER_DATA/checkpoints/dynasolver" \
   --checkpoint checkpoint_best_rollout.pt \
   --manifest "$DYNASOLVER_DATA/RoboCFD-4D/processed/52_18_34/base/temporal_manifest.json" \
   --split test \
@@ -274,7 +319,7 @@ python -u scripts/train_temporal_cfd.py \
 
 ## Multi-Baseline Suite (23 Baselines)
 
-The unified training and rollout evaluation harness for all **23 RoboCFD-4D baselines** (`U-Net`, `DilResNet`, `LinearNO`, `MGN`, `AB-UPT`, `GNS`, `MSPT`, `DeepONet`, `P3D`, `GraphViT`, `BSMS`, `Transolver`, `FNO`, `PhysGTO`, `GNOT`, `Galerkin-Transformer`, `GAOT3D`, `CNO`, `DPOT`, `GINO`, `GAT`, `MWT`, `UNO`, plus `Persistence`) lives in [`baselines/`](baselines/README.md).
+The unified training and rollout evaluation harness for all **23 RoboCFD-4D baselines** (`U-Net`, `DilResNet`, `LinearNO`, `MGN`, `AB-UPT`, `GNS`, `MSPT`, `DeepONet`, `P3D`, `GraphViT`, `BSMS`, `Transolver`, `FNO`, `PhysGTO`, `GNOT`, `Galerkin-Transformer`, `GAOT`, `CNO`, `DPOT`, `GINO`, `GAT`, `MWT`, `UNO`, plus `Persistence`) lives in [`baselines/`](baselines/README.md).
 
 ---
 
@@ -315,5 +360,5 @@ Spatial blocks build on the [Transolver](https://github.com/thuml/Transolver) / 
 
 ## License
 
-MIT — Copyright (c) 2026 Rui Qian et al.  
+MIT — Copyright (c) 2026 Rui Qian et al.
 Vendored MSPT retains its upstream Apache-2.0 license under `dynasolver/vendor/mspt/LICENSE`.
