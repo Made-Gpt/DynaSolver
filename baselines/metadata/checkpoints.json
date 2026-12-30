@@ -45,7 +45,7 @@
         "baselines/abupt/summary.json",
         "baselines/abupt/normalizer.json"
       ],
-      "params": 8791018,
+      "params": 8790920,
       "size_mb": 33.62,
       "sha256": "b5c7813599dd29c420e69d14fb7e60478140e6b4f6ce68cd03f3cdbccceeb2ec",
       "summary": {
@@ -85,7 +85,7 @@
         "baselines/cno/summary.json",
         "baselines/cno/normalizer.json"
       ],
-      "params": 9762104,
+      "params": 9755668,
       "size_mb": 37.32,
       "sha256": "353dcff0ec01e547a44e2410c204c6e3ade569b6f693d7d2ae46b6b83013283d",
       "summary": {
@@ -105,7 +105,7 @@
         "baselines/deeponet/summary.json",
         "baselines/deeponet/normalizer.json"
       ],
-      "params": 3498088,
+      "params": 3497124,
       "size_mb": 13.36,
       "sha256": "30c6f297b3887af78bb9553365d27bd2fe77c019f0aaf26d5ff46afb69b6723f",
       "summary": {
@@ -165,7 +165,7 @@
         "baselines/fno/summary.json",
         "baselines/fno/normalizer.json"
       ],
-      "params": 13333188,
+      "params": 26604228,
       "size_mb": 101.5,
       "sha256": "2b5d974825178216b8a37de32423fa653fd89fdb7c5289cd964005caf306cea6",
       "summary": {
@@ -205,7 +205,7 @@
         "baselines/gaot/summary.json",
         "baselines/gaot/normalizer.json"
       ],
-      "params": 11247364,
+      "params": 11245828,
       "size_mb": 42.95,
       "sha256": "d95d31217401b146b4179e363e281a542ecfe40e7db29b980b2883fc64a2f671",
       "summary": {
@@ -245,7 +245,7 @@
         "baselines/gino/summary.json",
         "baselines/gino/normalizer.json"
       ],
-      "params": 13789468,
+      "params": 27110708,
       "size_mb": 103.44,
       "sha256": "5220d8d9a900d07aacccc14a05d43a1f03836822c9f045fab201d6fba2e6dc55",
       "summary": {
@@ -385,7 +385,7 @@
         "baselines/mwt/summary.json",
         "baselines/mwt/normalizer.json"
       ],
-      "params": 2905164,
+      "params": 5491688,
       "size_mb": 21.0,
       "sha256": "493cebfa6218b93522cd7397026da686fb15dc2af34512d6db6d3024c5e81ce9",
       "summary": {
@@ -405,7 +405,7 @@
         "baselines/p3d/summary.json",
         "baselines/p3d/normalizer.json"
       ],
-      "params": 11457822,
+      "params": 11242732,
       "size_mb": 43.96,
       "sha256": "b8621d9d9c39e35c6e68d559ab4fba801869c0181975d07ab36f574b88fe9dc9",
       "summary": {
@@ -465,7 +465,7 @@
         "baselines/unet/summary.json",
         "baselines/unet/normalizer.json"
       ],
-      "params": 3596948,
+      "params": 3596836,
       "size_mb": 13.79,
       "sha256": "76dcf5bb58a9eee094ddaad8337a865f1e46580edfb739cacce03c738d9cfe64",
       "summary": {
@@ -485,7 +485,7 @@
         "baselines/uno/summary.json",
         "baselines/uno/normalizer.json"
       ],
-      "params": 1549252,
+      "params": 3008452,
       "size_mb": 11.49,
       "sha256": "b3138d05c232401cce4089fdd2fbd0582dba16327716a1f0e8fe89966ff09e4d",
       "summary": {
