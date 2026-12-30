@@ -12,6 +12,9 @@ training:
   epochs: 200
   batch_size: 4
   seed: 17
+  selection_split: validation
+  validation_rollout_steps: 49
+  drop_boundary: true
 
 baselines:
   abupt:

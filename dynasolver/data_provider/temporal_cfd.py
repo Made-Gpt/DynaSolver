@@ -9,7 +9,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset, Sampler
 
-from data_provider.dynamic_cfd import (
+from .dynamic_cfd import (
     DynamicStateNormalizer,
     TrajectoryManifest,
     TrajectoryShape,
@@ -19,7 +19,7 @@ from data_provider.dynamic_cfd import (
     resolve_keyframe_timeline,
     validate_trajectory_hdf5,
 )
-from data_provider.frame_cache import FrameLRUCache
+from .frame_cache import FrameLRUCache
 
 
 def causal_window_frame_ids(current_t: int, history_frames: int) -> list[int]:
@@ -110,8 +110,12 @@ class SameWindowLengthBatchSampler(Sampler[list[int]]):
         self._epoch = 0
         by_len: dict[int, list[int]] = {}
         for index in range(len(dataset)):
-            _record_index, seq_pos = dataset._samples[index]
-            length = len(causal_window_frame_ids(seq_pos, dataset.history_frames))
+            if dataset.keep_partial_clip:
+                length = dataset.window_length_at(index)
+            else:
+                # Retain the original sample order for existing training runs.
+                _, seq_pos = dataset._samples[index]
+                length = len(causal_window_frame_ids(seq_pos, dataset.history_frames))
             by_len.setdefault(length, []).append(index)
         self._by_len = by_len
         self.num_batches = 0
@@ -168,6 +172,7 @@ class TemporalCFDWindowDataset(Dataset):
         sample_stride: int = 1,
         frame_cache_max_bytes: int = 0,
         fixed_window_frames: int | None = None,
+        keep_partial_clip: bool = False,
         start_singleton: bool = False,
     ) -> None:
         if history_frames < 0:
@@ -191,6 +196,9 @@ class TemporalCFDWindowDataset(Dataset):
         self.fixed_window_frames = (
             int(fixed_window_frames) if fixed_window_frames is not None else None
         )
+        self.keep_partial_clip = bool(keep_partial_clip)
+        if self.keep_partial_clip and self.fixed_window_frames != int(sample_stride):
+            raise ValueError("keep_partial_clip requires fixed_window_frames == sample_stride")
         self.start_singleton = bool(start_singleton)
         self.window_frames = (
             self.fixed_window_frames
@@ -242,11 +250,10 @@ class TemporalCFDWindowDataset(Dataset):
                     f"trajectory {record.trajectory_id} keyframe {timeline[-1]} "
                     f"out of range for {shape.frames} frames"
                 )
-            if self.fixed_window_frames is not None:
-                # Need W input KFs + one KF after the last input for target_W.
-                last_seq = len(timeline) - self.fixed_window_frames - 1
-            else:
-                last_seq = len(timeline) - 1 - self.unroll_steps
+            # A partial clip needs just one remaining transition. For full clips
+            # the unroll horizon already equals the fixed window length.
+            required = 1 if self.keep_partial_clip else self.unroll_steps
+            last_seq = len(timeline) - 1 - required
             if last_seq < 0:
                 raise ValueError(
                     f"trajectory {record.trajectory_id} has too few keyframes "
@@ -263,7 +270,11 @@ class TemporalCFDWindowDataset(Dataset):
 
     def window_length_at(self, index: int) -> int:
         if self.fixed_window_frames is not None:
-            return int(self.fixed_window_frames)
+            if self.keep_partial_clip:
+                record_index, start = self._samples[index]
+                remaining = len(self._input_timelines[record_index]) - 1 - start
+                return min(self.fixed_window_frames, remaining)
+            return self.fixed_window_frames
         # start_singleton is a train-time PF init flag (see train_temporal_cfd);
         # samples still expose the full causal GT window so L_clean matches val.
         _record_index, seq_pos = self._samples[index]
@@ -490,7 +501,7 @@ class TemporalCFDWindowDataset(Dataset):
         current_t = int(timeline[seq_pos])
 
         if self.fixed_window_frames is not None:
-            w = self.fixed_window_frames
+            w = self.window_length_at(index)
             local_ids = list(range(seq_pos, seq_pos + w))
         else:
             # Always return the full causal GT window. When training.mixed
@@ -519,7 +530,7 @@ class TemporalCFDWindowDataset(Dataset):
                 handle, indices, record_index, frame, speed
             )
             state_list.append(encoded)
-            if "surface_mask" in handle:
+            if "surface_mask_flat" in handle or "surface_mask" in handle:
                 surface_mask_list.append(
                     self._load_surface_mask(handle, indices, record_index, frame)
                 )
@@ -530,7 +541,8 @@ class TemporalCFDWindowDataset(Dataset):
         future_weight = []
         future_surface = []
         has_surface = "surface_mask_flat" in handle or "surface_mask" in handle
-        for step in range(self.unroll_steps):
+        target_steps = window_len if self.keep_partial_clip else self.unroll_steps
+        for step in range(target_steps):
             target_t = int(timeline[seq_pos + 1 + step])
             encoded, loss_mask = self._load_encoded_target(
                 handle, indices, record_index, target_t, speed
@@ -541,7 +553,7 @@ class TemporalCFDWindowDataset(Dataset):
                 future_surface.append(
                     self._load_surface_mask(handle, indices, record_index, target_t)
                 )
-            if step + 1 < self.unroll_steps:
+            if step + 1 < target_steps:
                 next_after_target = int(timeline[seq_pos + 2 + step])
                 future_static.append(
                     self._load_static(handle, indices, record_index, next_after_target)

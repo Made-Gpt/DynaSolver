@@ -1,0 +1,12 @@
+{
+  "base": {
+    "manifest.json": "4c165915d3ff67cf0d3a970996e64c154608e65954d90e0ddc72bea11c47a245",
+    "temporal_manifest.json": "d942987866fcdaeea49f5aa4ae8e0c26e563c10d7327972d08dce4bac68b7cf3",
+    "normalizer_train216.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
+  },
+  "mini": {
+    "manifest.json": "4ada9e961442a09ef3f4978521edcd3239cea514618ec82b154ebf80b2edf79b",
+    "temporal_manifest.json": "88f5686bbf8be933a72f69ddfc65c90b001714cc531551a4e2f1ee608090ad77",
+    "normalizer_train72.json": "4189f06dcdb1e6b6da5681731f78e1f38255134c12cd4fd13e76af7b24607089"
+  }
+}

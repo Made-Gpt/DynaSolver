@@ -134,7 +134,7 @@ class RichSequenceSample:
 
     @classmethod
     def from_hdf5(cls, path: str | Path, *, sequence_id: str | None = None) -> "RichSequenceSample":
-        """Load the volume-only HDF5 form written by the WaterLily converter."""
+        """Load the volume-only HDF5 form written by the RoboCFD converter."""
         import h5py
 
         source = Path(path)

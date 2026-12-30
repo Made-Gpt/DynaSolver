@@ -7,13 +7,13 @@ backbones remain in ``vendor/`` and are never reimplemented here.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
 import numpy as np
 import torch
 from torch import nn
 
-from .rich_sequence import GraphView, GridView, PointView, RichSequenceSample
+from .rich_sequence import RichSequenceSample
 
 
 @dataclass(frozen=True)
@@ -285,9 +285,9 @@ class AdapterSpec:
 
 ADAPTER_SPECS = {
     "transolver_v0": AdapterSpec("transolver_v0", "point", "local production/V0"),
-    "v0_fs": AdapterSpec("v0_fs", "point", "qianrui DynamicTransolverV0 from_scratch"),
-    "v0_gt": AdapterSpec("v0_gt", "point", "qianrui DynamicTransolverV0 GeoPT initialization"),
-    "v0_pt": AdapterSpec("v0_pt", "point", "qianrui DynamicTransolverV0 GeoPT initialization"),
+    "v0_fs": AdapterSpec("v0_fs", "point", "DynamicTransolverV0 from_scratch"),
+    "v0_gt": AdapterSpec("v0_gt", "point", "DynamicTransolverV0 GeoPT initialization"),
+    "v0_pt": AdapterSpec("v0_pt", "point", "DynamicTransolverV0 GeoPT initialization"),
     "deeponet": AdapterSpec("deeponet", "deeponet", "local point adapter"),
     "deeponet_official": AdapterSpec("deeponet_official", "deeponet", "vendor/realpdebench"),
     "deeponet_sensor": AdapterSpec("deeponet_sensor", "deeponet", "local point adapter"),
@@ -295,9 +295,9 @@ ADAPTER_SPECS = {
     "gk_transformer": AdapterSpec("gk_transformer", "point", "vendor/galerkin-transformer"),
     "gk_transformer_v2": AdapterSpec("gk_transformer_v2", "point", "vendor/galerkin-transformer"),
     "mgn": AdapterSpec("mgn", "graph", "vendor/deepmind meshgraphnets"),
-    "mgn_knn": AdapterSpec("mgn_knn", "graph", "qianrui existing local adapter"),
+    "mgn_knn": AdapterSpec("mgn_knn", "graph", "dynamic graph adapter"),
     "gns": AdapterSpec("gns", "graph", "vendor/deepmind learning_to_simulate"),
-    "sdf_gns": AdapterSpec("sdf_gns", "graph", "qianrui existing local adapter"),
+    "sdf_gns": AdapterSpec("sdf_gns", "graph", "dynamic graph adapter"),
     "bsms_gnn": AdapterSpec("bsms_gnn", "graph", "vendor/bsms-gnn"),
     "bsms": AdapterSpec("bsms", "graph", "vendor/bsms-gnn"),
     "mus_gnn": AdapterSpec("mus_gnn", "graph", "vendor/graphs4cfd", requires_official_backend=True),

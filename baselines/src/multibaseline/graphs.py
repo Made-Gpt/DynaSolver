@@ -121,3 +121,20 @@ class GraphHierarchy:
             )
             index += 1
         return cls(kind=kind, levels=tuple(levels))
+
+
+def bsms_for_manifest(manifest: str | Path, hierarchy_path: Path | None = None) -> GraphHierarchy:
+    """Build the topology from the packed lattice or verify an explicit hierarchy."""
+    import h5py
+
+    from .contract import load_manifest
+
+    record = load_manifest(manifest)["trajectories"][0]
+    with h5py.File(record["hdf5_path"], "r") as handle:
+        points = np.asarray(handle["query_xyz_normalized"], dtype=np.float32)
+    if hierarchy_path is None:
+        return GraphHierarchy.build_bsms(points, k=12, depth=2)
+    hierarchy = GraphHierarchy.load(hierarchy_path)
+    if not hierarchy.levels or not np.array_equal(hierarchy.levels[0].points, points):
+        raise ValueError("BSMS hierarchy and manifest have different point coordinates or order")
+    return hierarchy

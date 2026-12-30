@@ -13,7 +13,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import torch
 from torch import nn
 
 from .new_baselines import build_abupt, build_linearno, build_mspt
@@ -70,7 +69,7 @@ def build_official_physgto_task2(
     """Build PhysGTO task-2 with its official 128/4/128/4-block recipe.
 
     Geometry and condition dimensions are the only contract adaptations:
-    G1/WaterLily uses 3D positions, four state channels and seven condition
+    G1/RoboCFD uses 3D positions, four state channels and seven condition
     channels. The PhysGTO encoder/mixer/decoder widths remain official.
     """
     model_type = _import_physgto_task2()
@@ -145,7 +144,7 @@ def build_official_deeponet(
 
     The vendor branch uses ``AdaptiveAvgPool3d((1, 4, 4))`` and a shape-agnostic
     output reshape, so ``shape_in``/``shape_out`` can carry this project's
-    ``(18, 18, 36)`` lattice (no padding).  ``None`` keeps the original 32^3
+    ``(52, 18, 34)`` lattice (no padding).  ``None`` keeps the original 32^3
     recipe used by the older rich-grid experiments.
     """
     _prepend_sys_path(VENDOR / "realpdebench")
@@ -264,7 +263,7 @@ def build_official_cno3d(
 
     Input convention (from the vendor's own forward): ``[B, T, H, W, C]``, and it
     permutes to ``[B, C, T, H, W]`` whenever ``C < T``.  Verified on our lattice:
-    ``[1, 18, 18, 36, 16] -> (1, 18, 18, 36, 4)``, i.e. **no padding is needed**
+    ``[1, 52, 18, 34, 16] -> (1, 52, 18, 34, 4)``, i.e. **no padding is needed**
     even though the domain is not cubic -- ``in_size`` only shapes the spectral
     filter, the convolutions themselves are size-agnostic.
     """
@@ -468,7 +467,7 @@ def build_official_lno3d(**_: Any) -> nn.Module:
 
 def build_official_upt(**_: Any) -> nn.Module:
     raise OfficialBackendUnavailable(
-        "UPT is a config-driven composite runtime; construct it through its official training entry after the WaterLily dataset adapter is registered"
+        "UPT is a config-driven composite runtime; construct it through its official training entry after the RoboCFD dataset adapter is registered"
     )
 
 

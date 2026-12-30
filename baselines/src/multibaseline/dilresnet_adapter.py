@@ -1,67 +1,4 @@
-"""DilResNet (dilated residual CNN) on the WaterLily lattice.
-
-Provenance.  The turbulence literature's "DilResNet" baseline is
-
-    Stachenfeld, Fielding, Kochkov, Cranmer, Pfaff, Godwin, Cui, Ho, Battaglia
-    & Sanchez-Gonzalez, *Learned Coarse Models for Efficient Turbulence
-    Simulation*, ICLR 2022 (arXiv:2112.15275, Dec 2021).
-
-APEBench (Koehler et al., NeurIPS 2024 D&B), the standard benchmark for
-autoregressive neural PDE emulators, reports this same arm as "Dilated ResNet
-(Dil)" and attributes it to Stachenfeld et al.  That is the citation this arm
-should carry in our table.  (The block itself is the dilated-residual family of
-Yu & Koltun, ICLR 2016 and Yu, Koltun & Funkhouser, CVPR 2017; the Stachenfeld
-et al. paper is what makes it a named turbulence baseline.)
-
-Why this arm.  Our table has the plain U-Net winning and every conv-based arm
-beating the global-mixing operators.  The open question is therefore *which*
-convolutional ingredient matters -- the U-shape's multi-scale encoder/decoder
-with skips, or simply locality plus a large receptive field.  A DilResNet is the
-clean control: every layer stays at full resolution (no down/upsampling) and the
-receptive field is bought with **dilated** convolutions, so it has locality and
-residual connections but no scale hierarchy.
-
-Adaptation, stated explicitly because no official release exists:
-
-* the paper's Dil-ResNet operates on 2-D slices; we apply 3-D convolutions to the
-  18x18x36 lattice (our contract is a single-frame 3-D field);
-* the paper's dilation schedule grows then shrinks; we use the 1-2-4-8 cycle
-  repeated three times, ``width=64``, GroupNorm, GELU -- chosen so the parameter
-  count (2,687,044) is comparable with the other conv arms in the table;
-* all convs are ``same``-padded (padding = dilation), so the arm needs **no**
-  lattice padding, unlike U-Net/MWT/P3D.
-
-Output is the absolute next field; ``residual=True`` exists but is not used in
-the headline table (no residual/ablation arms are being run).
-
-Reference implementation.  Neither the paper nor DeepMind released code, but the
-architecture is public twice over, and this file follows it layer for layer:
-
-* PDEArena's ``pdearena/modules/twod_resnet.py`` (the implementation the
-  Stachenfeld et al. authors contributed to), and
-* ``pdequinox`` (Koehler et al.), the package whose ``arch.DilatedResNet`` is
-  the Dilated ResNet baseline in APEBench -- its docstring says it is "very close
-  to publication of Stachenfeld et al. (2021), based on the implementation of
-  PDEArena".
-
-Both describe: pointwise lifting -> ``num_blocks`` residual blocks -> pointwise
-projection, where each block runs a *chain* of 3-D/n-D convolutions whose dilation
-rates grow then shrink (default ``(1, 2, 4, 8, 4, 2, 1)``), GroupNorm before each
-convolution, an activation after each convolution, and an identity bypass.  This
-file replicates exactly that (see ``_DilatedResBlock``), with two recorded
-adaptations:
-
-* 3-D instead of 2-D (the reference default is a 2-D slice model);
-* **zero** padding instead of the reference's ``boundary_mode="periodic"``,
-  because our domain is wall-bounded (inlet/outlet plus a free surface), not a
-  periodic box -- this matches what the U-Net / CNO arms do.  ``boundary="periodic"``
-  restores the reference behaviour if a reviewer asks for it.
-
-An earlier revision of this file was a same-padded dilated cycle (1-2-4-8 x3)
-with per-block GroupNorm(8) and GELU -- closer to Yu et al.'s DRN than to the
-published DilResNet.  It was replaced on 2026-09-23 after the reference above was
-located; that run (<= ep3) is discarded.
-"""
+"""Dilated residual convolutions on the RoboCFD-4D lattice."""
 
 from __future__ import annotations
 
@@ -221,7 +158,7 @@ class _ChannelAdjust(nn.Module):
         return self.conv(x)
 
 
-class WaterLilyDilResNet(nn.Module):
+class RoboCFDDilResNet(nn.Module):
     """``[previous_state(4), static_fx(11), node_type(1)]`` -> next state (4)."""
 
     name = "dilresnet"
@@ -287,7 +224,7 @@ class WaterLilyDilResNet(nn.Module):
     ) -> torch.Tensor:
         """``features`` [B,N,C] or [N,C]; ``query_xyz`` is unused (see module doc)."""
         if features is None:
-            raise ValueError("WaterLilyDilResNet needs the query-family feature vector")
+            raise ValueError("RoboCFDDilResNet needs the query-family feature vector")
         squeeze = features.ndim == 2
         fx = features.unsqueeze(0) if squeeze else features
         batch, points, channels = fx.shape
@@ -313,8 +250,8 @@ class WaterLilyDilResNet(nn.Module):
         return result[0] if squeeze else result
 
 
-def build_official_dilresnet_waterlily(**overrides) -> nn.Module:
-    """DilResNet sized for our 18x18x36 lattice (absolute output, no padding).
+def build_official_dilresnet_adapter(**overrides) -> nn.Module:
+    """DilResNet sized for our 52x18x34 lattice (absolute output, no padding).
 
     ``width=64`` with three blocks is ~2.3M parameters, i.e. the same budget the
     arm had before (2.69M) and the same order as U-Net (3.60M) / MWT (2.90M);
@@ -336,4 +273,4 @@ def build_official_dilresnet_waterlily(**overrides) -> nn.Module:
         "residual": False,
     }
     kwargs.update(overrides)
-    return WaterLilyDilResNet(**kwargs)
+    return RoboCFDDilResNet(**kwargs)

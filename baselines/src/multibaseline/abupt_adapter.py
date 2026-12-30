@@ -1,14 +1,4 @@
-"""WaterLily conditioning wrapper around the official Anchored-Branched UPT.
-
-The official ``AnchoredBranchedUPT`` consumes geometry coordinates, surface
-anchors/queries and volume anchors/queries, but has no field-feature input.
-This wrapper keeps every official attention/pooling/decoder module unchanged
-and adds one input projection: each volume token receives the previous
-volume-state feature at its lattice position, which is added to the official
-volume positional embedding before the shared blocks.  Surface query tokens
-remain position-only and receive information through the official
-geometry/cross/split attention, exactly as in the DrivAerML formulation.
-"""
+"""Conditioning for Anchored-Branched UPT on RoboCFD-4D."""
 
 from __future__ import annotations
 
@@ -30,8 +20,8 @@ def _load_official_model_type():
     return module.AnchoredBranchedUPT
 
 
-class WaterLilyABUPT(nn.Module):
-    """Conditioned AB-UPT used for the WaterLily one-step transition task.
+class RoboCFDABUPT(nn.Module):
+    """Conditioned AB-UPT used for the RoboCFD one-step transition task.
 
     The internal backbone is the official AnchoredBranchedUPT with all its
     parameters; the only extra trainable module is ``volume_state_encoder``.

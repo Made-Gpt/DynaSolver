@@ -1,16 +1,4 @@
-"""Shared loss metrics in the qianrui runner's numerical caliber.
-
-The qianrui DynamicTransolver runner reports one-step loss as the
-per-sample average of the point-weighted, channel-mean MSE:
-
-    point_mse[n] = mean_c (pred[n,c] - target[n,c])^2
-    loss = mean_n (sum_n point_mse[n] * weight[n] * mask[n]
-                   / sum_n weight[n] * mask[n])
-
-All baselines in this workspace use this same scale when they import from
-this module.  The factor-of-four difference versus official trainers that sum
-over channels instead of averaging them is thereby removed.
-"""
+"""Masked one-step losses and nondimensional rollout metrics."""
 
 from __future__ import annotations
 
@@ -23,7 +11,7 @@ def weighted_mse(
     mask: torch.Tensor,
     weight: torch.Tensor,
 ) -> torch.Tensor:
-    """Return the qianrui-caliber masked MSE (channel-mean, point-weighted)."""
+    """Return the masked MSE (channel-mean, point-weighted)."""
     if prediction.shape != target.shape:
         raise ValueError(
             f"prediction and target must have the same shape; got "
@@ -40,26 +28,6 @@ def weighted_mse(
     return (point_mse * active).sum(dim=1).div(denominator.clamp_min(1.0e-12)).mean()
 
 
-def qianrui_weighted_relative_l2(
-    prediction: torch.Tensor,
-    target: torch.Tensor,
-    mask: torch.Tensor,
-    weight: torch.Tensor,
-) -> torch.Tensor:
-    """Qianrui-caliber relative L2: per-sample point-weighted error energy ratio."""
-    if prediction.shape != target.shape:
-        raise ValueError(
-            f"prediction and target must have the same shape; got "
-            f"{tuple(prediction.shape)} and {tuple(target.shape)}"
-        )
-    active = weight.to(prediction.dtype) * mask.to(prediction.dtype)
-    numerator = (
-        active.unsqueeze(-1) * prediction.sub(target).square()
-    ).sum(dim=(1, 2))
-    denominator = (active.unsqueeze(-1) * target.square()).sum(dim=(1, 2))
-    return (numerator / denominator.clamp_min(1.0e-12)).mean()
-
-
 def weighted_relative_l2(
     prediction: torch.Tensor,
     target: torch.Tensor,
@@ -67,13 +35,7 @@ def weighted_relative_l2(
     weight: torch.Tensor,
     eps: float = 1.0e-12,
 ) -> torch.Tensor:
-    """Point-weighted relative L2, same caliber as qianrui's
-    ``dynamic_cfd.training.weighted_relative_l2``:
-
-        rel_l2[b] = sqrt( sum_n w*m*(pred-target)^2 / sum_n w*m*target^2 )
-
-    Returned per batch sample (shape ``[B]``); callers average as needed.
-    """
+    """Return per-sample relative L2 with linear energy weights."""
     if prediction.shape != target.shape:
         raise ValueError(
             "prediction and target must share a shape; got "
@@ -96,7 +58,7 @@ def balanced_relative_l2(
     eps_u: float = 1.0e-8,
     eps_p: float = 1.0e-8,
 ) -> torch.Tensor:
-    """Balanced velocity/pressure Relative L2 (document 2, experiment C).
+    """Balanced velocity/pressure Relative L2.
 
     ``prediction`` and ``target`` are in z-score space.  Both are de-normalised
     back into the dimensionless physical space (u* = u/U∞, p* = p/U∞²) via
@@ -164,6 +126,3 @@ def relative_l2_breakdown_torch(
     pressure = group_error(pred_phys[..., 3:], tgt_phys[..., 3:])
     overall = group_error(pred_phys[..., :4], tgt_phys[..., :4])
     return velocity, pressure, overall, 0.5 * velocity + 0.5 * pressure
-
-
-weighted_mse = weighted_mse

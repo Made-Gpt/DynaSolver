@@ -1,100 +1,51 @@
-#!/usr/bin/env python3
-"""Fit the final experiment's 4-channel state normalizer on the TRAIN split.
-
-Mirrors qianrui's ``DynamicStateNormalizer.fit_from_manifest``:
-  * per-trajectory speed-aware non-dimensionalisation
-        u,v,w -> raw / speed        p -> (raw - 0) / speed**2
-  * channel mean/std over every frame of every **train** trajectory, restricted
-    to cells that are simultaneously ``valid_mask`` and ``fluid_mask``.
-
-The fitted JSON is what every baseline trainer takes via ``--normalizer``.
-"""
+"""Fit the RoboCFD-4D state normalizer using only training frames."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 
-import h5py
-import numpy as np
-
-MANIFEST = Path(
-    os.path.expandvars(
-        "${DYNASOLVER_DATA}/manifests/"
-        "waterlily20_grid18x18x36_n11664_f30_kinematic_temporal_manifest.json"
-    )
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from dynasolver.data_provider.dynamic_cfd import (
+    DynamicStateNormalizer,
+    load_trajectory_manifest,
 )
-OUT = MANIFEST.parent / "normalizer.json"
-MIN_STD = 1e-8
+
+BASE = Path(os.environ.get("DATA_DIR", "data")) / "RoboCFD-4D/processed/52_18_34/base"
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--manifest", type=Path, default=MANIFEST)
-    ap.add_argument("--out", type=Path, default=OUT)
-    args = ap.parse_args()
-
-    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
-    train = [t for t in manifest["trajectories"] if t["split"] == "train"]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--manifest", type=Path, default=BASE / "temporal_manifest.json"
+    )
+    parser.add_argument("--out", type=Path, default=Path("normalizer.json"))
+    args = parser.parse_args()
+    manifest = load_trajectory_manifest(args.manifest, require_all_splits=False)
+    train = manifest.records_for_split("train", require_production_eligible=True)
     if not train:
-        raise SystemExit("manifest has no train trajectories")
-
-    total = 0
-    channel_sum = np.zeros(4, dtype=np.float64)
-    channel_sq = np.zeros(4, dtype=np.float64)
-    l_refs: list[float] = []
-
-    for rec in train:
-        speed = float(rec.get("speed_m_per_s") or 8.0)
-        l_refs.append(float(rec.get("l_ref_m", 1.0)))
-        with h5py.File(rec["hdf5_path"], "r") as h:
-            state = h["state_raw"]
-            valid = h["valid_mask"]
-            fluid = h["fluid_mask"]
-            frames = int(h.attrs["frames"])
-            for t in range(frames):
-                active = np.asarray(valid[t], dtype=bool) & np.asarray(fluid[t], dtype=bool)
-                if not np.any(active):
-                    continue
-                raw = np.asarray(state[t], dtype=np.float64)[active]
-                nd = raw.copy()
-                nd[:, :3] /= speed
-                nd[:, 3] = nd[:, 3] / (speed**2)
-                if not np.isfinite(nd).all():
-                    raise ValueError(f"non-finite non-dimensional state in {rec['trajectory_id']} frame {t}")
-                channel_sum += nd.sum(axis=0)
-                channel_sq += np.square(nd).sum(axis=0)
-                total += int(nd.shape[0])
-
-    mean = channel_sum / total
-    var = np.maximum(channel_sq / total - np.square(mean), 0.0)
-    std = np.maximum(np.sqrt(var), MIN_STD)
-
-    payload = {
-        "state_dim": 4,
-        "u_ref_m_per_s": float(np.mean([r.get("speed_m_per_s") or 8.0 for r in train])),
-        "l_ref_m": float(np.mean(l_refs)) if l_refs else 1.0,
-        "p_farfield_kinematic": 0.0,
-        "positive_floor": 1e-12,
-        "mean": mean.tolist(),
-        "std": std.tolist(),
-        "provenance": {
-            "fitted_on": str(args.manifest),
-            "split": "train",
-            "trajectories": len(train),
-            "cells": total,
-            "nondim": "u,v,w/speed ; p/speed^2",
-            "l_ref_per_robot_mean": float(np.mean(l_refs)) if l_refs else 1.0,
-            "l_ref_per_robot_min": float(np.min(l_refs)) if l_refs else 1.0,
-            "l_ref_per_robot_max": float(np.max(l_refs)) if l_refs else 1.0,
-        },
-    }
-    args.out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"status": "normalizer_fit", "out": str(args.out),
-                      "trajectories": len(train), "cells": total,
-                      "mean": payload["mean"], "std": payload["std"]}), flush=True)
+        parser.error("No eligible training trajectories")
+    # The fallback speed is used only when a trajectory has no speed of its own.
+    speed = next(
+        (row.speed_m_per_s for row in train if row.speed_m_per_s is not None), 1.0
+    )
+    meta = json.loads(args.manifest.read_text(encoding="utf-8")).get(
+        "dataset_metadata", {}
+    )
+    normalizer = DynamicStateNormalizer.fit_from_manifest(
+        manifest,
+        u_ref_m_per_s=speed,
+        l_ref_m=float(meta.get("l_ref_m", 1.0)),
+    )
+    args.out.parent.mkdir(exist_ok=True, parents=True)
+    args.out.write_text(
+        json.dumps(normalizer.to_dict(), indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    print(f"Fitted {len(train)} training trajectories and wrote {args.out}")
     return 0
 
 

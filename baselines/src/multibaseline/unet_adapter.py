@@ -1,35 +1,7 @@
-"""Official RealPDEBench ``Unet3d`` wired to the WaterLily persistent contract.
+"""RealPDEBench Unet3d on RoboCFD-4D.
 
-Upstream: ``vendor/realpdebench`` -- the same RealPDEBench checkout that already
-supplies our DeepONet -- reached through
-``official_backends.build_official_unet3d``.  We instantiate it exactly the way
-the vendor's own loader does (``realpdebench/model/load_model.py``):
-
-    Unet3d(dim=input_shape[1], out_channels=output_shape[-1],
-           dim_mults=[1,2,4], channels=input_shape[-1],
-           in_time=input_shape[0], out_time=output_shape[0])
-
-with ``dim_mults=[1,2,4]`` taken from the published
-``configs/controlled_cylinder/unet.yaml`` (the closest 3-D flow case in the
-release).  Note that the loader ties the base channel width to the input's
-second axis; that is the vendor's convention, not a width we tuned.
-
-Adaptation, and the only adaptation:
-
-* the vendor consumes/returns ``[batch, t, x, y, channels]``.  Our flat
-  ``[B, N, C]`` bank is reshaped to ``[B, X, Y, Z, C]`` and read as
-  ``(t, x, y) = (X, Y, Z)``; the flatten order is asserted once
-  (``multibaseline.lattice``), so a transposed field cannot slip through.
-* the vendor's ``Downsample``/``Upsample`` are ``kernel=(1,4,4)``,
-  ``stride=(1,2,2)``, so **only the last two axes are resampled** and only they
-  must be divisible by 4.  Our ``Z`` axis (36) already is; ``Y`` (18) is padded
-  symmetrically with zeros to 24 and cropped back afterwards.  The loss is
-  therefore still evaluated on the 11664 real lattice points only.
-
-Output is the **absolute** next field, which is what the vendor model predicts
-(``Unet3d.train_loss = mse(pred, target)``); ``residual=True`` is exposed as a
-documented ablation, matching the DeepONet/FNO arms.
-"""
+Pad the y and z axes from 18 and 34 to 24 and 36 for group normalization
+and downsampling. Crop the output before computing metrics."""
 
 from __future__ import annotations
 
@@ -50,7 +22,7 @@ DEFAULT_PAD_TO = int(os.environ.get("MB_UNET_PAD", "24"))
 DEFAULT_DIM_MULTS: tuple[int, ...] = (1, 2, 4)
 
 
-class WaterLilyUnet3d(nn.Module):
+class RoboCFDUnet3d(nn.Module):
     """``[previous_state(4), static_fx(11), node_type(1)]`` -> next state (4)."""
 
     name = "unet"
@@ -85,7 +57,7 @@ class WaterLilyUnet3d(nn.Module):
                 f"padded_y={self.padded_y} must be divisible by {downsample_factor}"
             )
         # The vendor also stride-2 resamples the z axis; pad it up to the next
-        # multiple of the same factor (75x25x50 -> padded_z=52) and crop back.
+        # multiple of the same factor (52x18x34 -> padded_z=36) and crop back.
         self.padded_z = int(math.ceil(g2 / downsample_factor) * downsample_factor)
         self.pad_z_lo = (self.padded_z - g2) // 2
         self.pad_z_hi = (self.padded_z - g2) - self.pad_z_lo
@@ -123,7 +95,7 @@ class WaterLilyUnet3d(nn.Module):
     ) -> torch.Tensor:
         """``features`` [B,N,C] or [N,C]; ``query_xyz`` is unused (see module doc)."""
         if features is None:
-            raise ValueError("WaterLilyUnet3d needs the query-family feature vector")
+            raise ValueError("RoboCFDUnet3d needs the query-family feature vector")
         squeeze = features.ndim == 2
         fx = features.unsqueeze(0) if squeeze else features
         batch, points, channels = fx.shape
@@ -161,8 +133,8 @@ class WaterLilyUnet3d(nn.Module):
         return result[0] if squeeze else result
 
 
-def build_official_unet_waterlily(**overrides) -> nn.Module:
-    """Vendor Unet3d sized for our 18x18x36 lattice (absolute output by default)."""
+def build_official_unet_adapter(**overrides) -> nn.Module:
+    """Vendor Unet3d sized for our 52x18x34 lattice (absolute output by default)."""
     kwargs = {
         "grid": DEFAULT_GRID,
         "input_channels": 16,
@@ -172,4 +144,4 @@ def build_official_unet_waterlily(**overrides) -> nn.Module:
         "residual": False,
     }
     kwargs.update(overrides)
-    return WaterLilyUnet3d(**kwargs)
+    return RoboCFDUnet3d(**kwargs)

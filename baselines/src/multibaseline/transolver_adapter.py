@@ -1,79 +1,14 @@
-"""Official Transolver wired to the WaterLily persistent contract.
-
-Upstream: Transolver (ICML 2024) — ``thuml/Transolver``.  The publication code
-also ships inside this account's IPC-GeoPT checkout, and we import it from there
-instead of vendoring a second copy so the numbers stay traceable to one file:
-
-    vendor/GeoPT/models/Transolver.py
-    vendor/GeoPT/layers/Physics_Attention.py
-
-The run manifest records that root path so a run can be traced back to the exact
-source tree.
-
-Two deviations from upstream, both deliberate and documented in the manifest:
-
-1. ``timm`` is optional.  Upstream does ``from timm.layers import trunc_normal_``
-   only for weight init; when timm is unavailable we shim the symbol with
-   ``torch.nn.init.trunc_normal_`` (identical semantics).
-2. Upstream predicts the field directly; here the model predicts a **residual**
-   (``previous_state + delta``) like every other persistent baseline in this
-   workspace, so the comparison is apples to apples.
-
-Geometry: our point set is a fixed 18x18x36 lattice (11664 points) that every
-frame of a robot shares, so the cheapest faithful configuration is the official
-``unstructured`` (``Physics_Attention_Irregular_Mesh``) path, which slices in
-*feature* space and therefore needs no neighbour search at all.  The
-``structured_3D`` path is available too but needs ``unified_pos`` buffers.
-"""
+"""Transolver on the fixed point bank, with a residual four-channel output."""
 
 from __future__ import annotations
 
-import os
-import sys
-import types
-from pathlib import Path
 from types import SimpleNamespace
 
 import torch
 import torch.nn as nn
 
-#: Local checkout that carries the official publication code.
-GEOPT_ROOT = Path(os.environ.get("GEOPT_ROOT", str(Path(__file__).resolve().parents[2] / "vendor" / "GeoPT")))
 
-
-def _ensure_timm() -> None:
-    """Allow importing Transolver without the optional ``timm`` dependency."""
-    try:  # pragma: no cover - depends on the runtime environment
-        import timm.layers  # noqa: F401
-
-        return
-    except ModuleNotFoundError:
-        pass
-
-    timm = types.ModuleType("timm")
-    layers = types.ModuleType("timm.layers")
-
-    def trunc_normal_(tensor, mean: float = 0.0, std: float = 1.0, a: float = -2.0,
-                      b: float = 2.0):
-        return torch.nn.init.trunc_normal_(tensor, mean=mean, std=std, a=a, b=b)
-
-    layers.trunc_normal_ = trunc_normal_
-    timm.layers = layers
-    sys.modules["timm"] = timm
-    sys.modules["timm.layers"] = layers
-
-
-def _load_official_model():
-    _ensure_timm()
-    root = str(GEOPT_ROOT)
-    if root not in sys.path:
-        sys.path.insert(0, root)
-    from models.Transolver import Model as OfficialTransolver  # noqa: E402
-
-    return OfficialTransolver
-
-
-class TransolverWaterLily(nn.Module):
+class TransolverRoboCFD(nn.Module):
     """``[previous_state(4), static_fx(11), node_type(1)]`` -> next state (4)."""
 
     def __init__(
@@ -100,7 +35,8 @@ class TransolverWaterLily(nn.Module):
         super().__init__()
         if geotype != "unstructured" and shapelist is None:
             raise ValueError("structured geotypes need an explicit shapelist")
-        official = _load_official_model()
+        from .transolver_backbone import Model
+
         args = SimpleNamespace(
             fun_dim=int(fun_dim),
             space_dim=int(space_dim),
@@ -118,7 +54,7 @@ class TransolverWaterLily(nn.Module):
             ref=int(ref),
             checkpoint=bool(checkpoint),
         )
-        self.backbone = official(args)
+        self.backbone = Model(args)
         self.model_name = "transolver"
         self.residual = bool(residual)
         self.state_dim = int(out_dim)
@@ -156,4 +92,4 @@ def build_official_transolver(**overrides) -> nn.Module:
         "geotype": "unstructured",
     }
     kwargs.update(overrides)
-    return TransolverWaterLily(**kwargs)
+    return TransolverRoboCFD(**kwargs)

@@ -1,25 +1,9 @@
 #!/usr/bin/env python3
-"""AR rollout V/P relative-L2 for external waterlily20 baselines (best_roll ckpt).
-
-Writes the same schema as ``eval_waterlily20_rollout_vp.py`` so collect/plot
-can merge ours + baselines.
-
-Requires an external baseline workspace via ``DYNASOLVER_BASELINE_ROOT``
-(or ``--baseline-root``) that provides ``scripts/evaluate_baselines.py``.
-
-Example:
-  export DYNASOLVER_BASELINE_ROOT=/path/to/baseline_workspace
-  CUDA_VISIBLE_DEVICES=0 PYTHONPATH=.:./dynasolver \
-    python -u scripts/eval_waterlily20_baseline_rollout_vp.py \
-      --arm mspt --run-dir .../final_baselines/mspt \
-      --manifest .../manifest.json \
-      --normalizer .../normalizer.json \
-      --checkpoint checkpoint_best_rollout.pt \
-      --output-dir .../baselines/mspt
-"""
+"""Evaluate a RoboCFD-4D baseline on a split using an explicit rollout metric."""
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import sys
@@ -30,10 +14,10 @@ import numpy as np
 import torch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PKG_ROOT = REPO_ROOT / "dynasolver"
-for _p in (REPO_ROOT, PKG_ROOT):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from dynasolver.metrics import PROTOCOLS, PROTOCOL_HELP, resolve_scoring, score_frame  # noqa: E402
 
 
 def _resolve_baseline_root(cli: str | None) -> Path:
@@ -50,12 +34,9 @@ def _resolve_baseline_root(cli: str | None) -> Path:
     return root
 
 
-import importlib.util
-
-
 def _load_eval_mod(baseline_root: Path):
     path = baseline_root / "scripts" / "evaluate_baselines.py"
-    spec = importlib.util.spec_from_file_location("eval_wl20", path)
+    spec = importlib.util.spec_from_file_location("robocfd_evaluation", path)
     mod = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(mod)
@@ -67,27 +48,13 @@ def _import_multibaseline(baseline_root: Path):
     for p in (
         baseline_root / "src",
         baseline_root / "scripts",
-        baseline_root / "vendor" / "neuraloperator",
     ):
         if p.is_dir() and str(p) not in sys.path:
             sys.path.insert(0, str(p))
-    from multibaseline.losses import weighted_relative_l2
     from multibaseline.normalization import StateNormalizer
     from multibaseline.persistent_graph_dataset import PersistentGraphDataset
-    from multibaseline.rollout import (
-        _seed_history,
-        _stack_history,
-        resolve_history_frames,
-    )
 
-    return {
-        "weighted_relative_l2": weighted_relative_l2,
-        "StateNormalizer": StateNormalizer,
-        "PersistentGraphDataset": PersistentGraphDataset,
-        "_seed_history": _seed_history,
-        "_stack_history": _stack_history,
-        "resolve_history_frames": resolve_history_frames,
-    }
+    return StateNormalizer, PersistentGraphDataset
 
 
 def parse_args() -> argparse.Namespace:
@@ -104,13 +71,15 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="External baseline workspace (or set DYNASOLVER_BASELINE_ROOT).",
     )
-    p.add_argument("--device", default="cuda")
+    p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--max-test-trajs", type=int, default=0, help="0 = all")
     p.add_argument("--split", default="test", choices=("train", "validation", "test"))
-    p.add_argument("--metric-space", default="nondim", choices=("nondim", "standardized"))
+    p.add_argument("--metric-space", default="nondim", choices=("nondim", "zscore", "standardized"))
     p.add_argument("--horizon", "--max-steps", dest="horizon", type=int, default=0, help="0 = full traj")
+    p.add_argument("--protocol", choices=PROTOCOLS, default="reported", help=PROTOCOL_HELP)
     p.add_argument("--decimals", type=int, default=6)
     p.add_argument("--neighbors", type=int, default=16)
+    p.add_argument("--bsms-hierarchy", type=Path, help="Optional precomputed BSMS topology.")
     p.add_argument(
         "--robots",
         type=str,
@@ -129,40 +98,16 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="dump per-traj NPZ under output-dir/fields/ (pred/gt [T,N,4], xyz, masks)",
     )
-    return p.parse_args()
+    args = p.parse_args()
+    if min(args.horizon, args.max_test_trajs) < 0:
+        p.error("--max-steps and --max-test-trajs must be nonnegative")
+    if args.device.startswith("cuda") and not torch.cuda.is_available():
+        p.error("CUDA is unavailable. Use --device cpu.")
+    return args
 
 
 def _robot_of(tid: str) -> str:
-    tid = str(tid)
-    if tid.startswith("h1_2"):
-        return "h1_2"
-    if tid.startswith("h1_"):
-        return "h1"
-    if tid.startswith("solo"):
-        return "solo"
-    if tid.startswith("a1_"):
-        return "a1"
-    return tid.split("_", 1)[0]
-
-
-def _rel_l2(
-    pred: torch.Tensor,
-    target: torch.Tensor,
-    mask: torch.Tensor,
-    weight: torch.Tensor,
-    channel_slice: slice | None = None,
-) -> float:
-    if channel_slice is not None:
-        pred = pred[..., channel_slice]
-        target = target[..., channel_slice]
-    return float(
-        weighted_relative_l2(
-            pred.unsqueeze(0),
-            target.unsqueeze(0),
-            mask.unsqueeze(0),
-            weight.unsqueeze(0),
-        ).mean().item()
-    )
+    return tid.rsplit("_u", 1)[0]
 
 
 @torch.no_grad()
@@ -177,10 +122,14 @@ def rollout_vp_baseline(
     robots: set[str] | None = None,
     traj_ids_keep: set[str] | None = None,
     normalizer=None,
-    metric_space: str = 'nondim',
+    metric_space: str = "nondim",
+    protocol: str = "reported",
     save_fields: bool = False,
     fields_dir: Path | None = None,
 ) -> dict[str, Any]:
+    from multibaseline.rollout import _seed_history, _stack_history, resolve_history_frames, rollout_target
+
+    scoring = resolve_scoring(protocol, baseline=True)
     history_frames = resolve_history_frames(model, dataset)
     groups: dict[str, list[tuple[int, int]]] = {}
     for index, (record, time_index) in enumerate(dataset.samples):
@@ -193,6 +142,11 @@ def rollout_vp_baseline(
     if traj_ids_keep:
         traj_ids = [tid for tid in traj_ids if tid in traj_ids_keep]
         print(f"traj-ids filter={sorted(traj_ids_keep)} → {len(traj_ids)} trajs", flush=True)
+        missing = traj_ids_keep - set(traj_ids)
+        if missing:
+            raise ValueError(f"Trajectories outside the selected split or filters: {sorted(missing)}")
+    if not traj_ids:
+        raise ValueError("No trajectories match the selected split and filters")
     if max_trajs > 0:
         traj_ids = traj_ids[:max_trajs]
 
@@ -201,10 +155,14 @@ def rollout_vp_baseline(
     p_curves: list[list[float]] = []
     all_curves: list[list[float]] = []
 
-    mean_t = std_t = None
-    if metric_space == 'nondim' and normalizer is not None:
+    if metric_space == "nondim":
+        if normalizer is None:
+            raise ValueError("nondim metrics require a normalizer")
         mean_t = torch.as_tensor(normalizer.mean, dtype=torch.float32, device=device)
         std_t = torch.as_tensor(normalizer.std, dtype=torch.float32, device=device)
+    else:
+        mean_t = torch.zeros(4, device=device)
+        std_t = torch.ones(4, device=device)
     if model is not None:
         model.eval()
     for ti, tid in enumerate(traj_ids):
@@ -221,6 +179,7 @@ def rollout_vp_baseline(
         gt_frames: list[np.ndarray] = []
         query_xyz = None
         valid_frames: list[np.ndarray] = []
+        fluid_frames: list[np.ndarray] = []
         for step, (_time_index, sample_index) in enumerate(items):
             sample = dataset[sample_index]
             if step == 0:
@@ -233,7 +192,8 @@ def rollout_vp_baseline(
                     pred_frames.append(seed.copy())
                     gt_frames.append(seed.copy())
                     query_xyz = sample["xyz"].detach().cpu().numpy().astype(np.float32)
-                    valid_frames.append(np.ones((seed.shape[0],), dtype=np.bool_))
+                    valid_frames.append(sample["previous_valid"].numpy())
+                    fluid_frames.append(sample["previous_fluid"].numpy())
             else:
                 sample = dict(sample)
                 stacked = _stack_history(window, history_frames)
@@ -243,18 +203,17 @@ def rollout_vp_baseline(
                 prediction = prediction[0]
             if prediction.ndim == 3:
                 prediction = prediction[0]
-            target = sample["target_state"].to(device)
-            mask = sample["target_mask"].to(device)
+            target, mask = rollout_target(sample, "selection" if scoring.merged_targets else "benchmark")
+            if scoring.fluid_only:
+                mask = mask & sample["target_fluid"]
+            target = target.to(device)
+            mask = mask.to(device)
             weight = sample["weight"].to(device)
             pred = prediction if prediction.device == device else prediction.to(device)
-            if mean_t is not None and std_t is not None:
-                pred_m = pred * std_t + mean_t
-                target_m = target * std_t + mean_t
-            else:
-                pred_m, target_m = pred, target
-            all_list.append(_rel_l2(pred_m, target_m, mask, weight))
-            vel_list.append(_rel_l2(pred_m, target_m, mask, weight, slice(0, 3)))
-            p_list.append(_rel_l2(pred_m, target_m, mask, weight, slice(3, 4)))
+            velocity, pressure, overall = score_frame(pred, target, mask, weight, mean_t, std_t, scoring)
+            all_list.append(overall)
+            vel_list.append(velocity)
+            p_list.append(pressure)
             window.append(pred.detach().cpu())
             if len(window) > history_frames:
                 del window[0]
@@ -262,6 +221,7 @@ def rollout_vp_baseline(
                 pred_frames.append(pred.detach().cpu().numpy().astype(np.float32))
                 gt_frames.append(target.detach().cpu().numpy().astype(np.float32))
                 valid_frames.append(mask.detach().cpu().numpy().astype(np.bool_))
+                fluid_frames.append(sample["target_fluid"].numpy())
         vel_curves.append(vel_list)
         p_curves.append(p_list)
         all_curves.append(all_list)
@@ -282,16 +242,15 @@ def rollout_vp_baseline(
             pred_state = np.stack(pred_frames, axis=0)
             gt_state = np.stack(gt_frames, axis=0)
             valid = np.stack(valid_frames, axis=0)
-            # fluid ≈ valid for baseline dumps (no separate fluid channel here)
             np.savez_compressed(
                 npz_path,
                 pred_state=pred_state,
                 gt_state=gt_state,
                 query_xyz=query_xyz,
                 valid=valid,
-                fluid=valid,
-                base_weight=np.ones((pred_state.shape[1],), dtype=np.float32),
-                keyframe_timeline=np.arange(pred_state.shape[0], dtype=np.int32),
+                fluid=np.stack(fluid_frames, axis=0),
+                base_weight=sample["weight"].detach().cpu().numpy().astype(np.float32),
+                keyframe_timeline=np.asarray([items[0][0]] + [t + 1 for t, _ in items], dtype=np.int32),
                 per_step_relative_l2_all=np.asarray(all_list, dtype=np.float64),
                 per_step_relative_l2_velocity=np.asarray(vel_list, dtype=np.float64),
                 per_step_relative_l2_pressure=np.asarray(p_list, dtype=np.float64),
@@ -331,10 +290,7 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     baseline_root = _resolve_baseline_root(args.baseline_root)
-    mb = _import_multibaseline(baseline_root)
-    globals().update(mb)
-    StateNormalizer = mb["StateNormalizer"]
-    PersistentGraphDataset = mb["PersistentGraphDataset"]
+    StateNormalizer, PersistentGraphDataset = _import_multibaseline(baseline_root)
 
     eval_mod = _load_eval_mod(baseline_root)
     import re
@@ -342,6 +298,12 @@ def main() -> int:
     # strip version suffix for arm key (gino_v2 -> gino), match eval_finished_arms.sh
     arm_key = re.sub(r"_(v[0-9]+|legacy[0-9]*)$", "", args.arm)
 
+    if arm_key not in eval_mod.ARMS:
+        raise SystemExit(f"Unknown baseline: {arm_key}")
+    if arm_key == "persistence" and args.protocol == "selection":
+        raise SystemExit("Persistence has no checkpoint selection. Use reported or common.")
+    scoring = resolve_scoring(args.protocol, baseline=True)
+    print(f"scoring={scoring.metadata()}", flush=True)
     normalizer = StateNormalizer.from_json(args.normalizer)
     if arm_key != "persistence" and args.run_dir is None:
         raise SystemExit("--run-dir is required unless --arm persistence")
@@ -357,46 +319,12 @@ def main() -> int:
     if str(args.traj_ids).strip():
         traj_ids_keep = {x.strip() for x in str(args.traj_ids).split(",") if x.strip()}
 
-    # When targeting specific traj-ids, include train+test (failure wind sweeps
-    # may need train-split cases like a1_u2_yaw_p0 / a1_u8_yaw_p0).
-    splits = (args.split,)
-    if traj_ids_keep:
-        splits = ("train", "test")
-    datasets = [
-        PersistentGraphDataset(
-            args.manifest,
-            sp,
-            normalizer,
-            drop_boundary=True,
-            state_history=history_frames,
-        )
-        for sp in splits
-    ]
-    if len(datasets) == 1:
-        ds = datasets[0]
-    else:
-        class _ConcatDS:
-            def __init__(self, parts):
-                self.parts = parts
-                self.samples = []
-                self._index = []  # (part_i, local_i)
-                for pi, p in enumerate(parts):
-                    for li in range(len(p.samples)):
-                        self.samples.append(p.samples[li])
-                        self._index.append((pi, li))
-                # expose attrs used by resolve_history_frames
-                self.state_history = parts[0].state_history
+    ds = PersistentGraphDataset(
+        args.manifest, args.split, normalizer, drop_boundary=True, state_history=history_frames
+    )
 
-            def __len__(self):
-                return len(self.samples)
-
-            def __getitem__(self, i):
-                pi, li = self._index[i]
-                return self.parts[pi][li]
-
-        ds = _ConcatDS(datasets)
-        print(f"traj-ids mode: loaded splits={list(splits)} n_samples={len(ds)}", flush=True)
-
+    if not len(ds):
+        raise SystemExit(f"No transitions in split={args.split!r}")
     model, run_sample, model_meta = eval_mod.build(
         arm_key,
         args.run_dir,
@@ -404,7 +332,7 @@ def main() -> int:
         device,
         args.neighbors,
         args.checkpoint,
-        bsms_hierarchy=baseline_root / "metadata/graphs/waterlily18_grid18_n11664_bsms_k12_d2.npz",
+        bsms_hierarchy=args.bsms_hierarchy,
     )
     print(
         f"arm={args.arm} key={arm_key} ckpt={args.checkpoint} "
@@ -432,6 +360,7 @@ def main() -> int:
         traj_ids_keep=traj_ids_keep,
         normalizer=normalizer,
         metric_space=args.metric_space,
+        protocol=args.protocol,
         save_fields=bool(args.save_fields),
         fields_dir=fields_dir,
     )
@@ -442,9 +371,12 @@ def main() -> int:
 
     summary = {
         "label": args.arm,
-        "run_dir": str(args.run_dir),
+        "run_dir": str(args.run_dir) if args.run_dir else None,
+        "split": args.split,
+        **scoring.metadata(),
+        "metric_space": args.metric_space,
         "manifest": str(args.manifest),
-        "checkpoint": args.checkpoint,
+        "checkpoint": args.checkpoint if args.run_dir else None,
         "checkpoint_meta": model_meta,
         "n_trajs": len(per_traj),
         "n_steps": len(vel_mean_per_frame),
@@ -459,7 +391,10 @@ def main() -> int:
             "relative_l2_pressure": float(
                 np.mean([t["relative_l2_pressure_mean"] for t in per_traj])
             ),
-            "mean_rel_l2": float(0.5 * (np.mean([t["relative_l2_velocity_mean"] for t in per_traj]) + np.mean([t["relative_l2_pressure_mean"] for t in per_traj]))),
+            "mean_rel_l2": float(np.mean([
+                (t["relative_l2_velocity_mean"] + t["relative_l2_pressure_mean"]) / 2
+                for t in per_traj
+            ])),
         },
         "per_frame": {
             "relative_l2_all": all_mean_per_frame,
@@ -469,7 +404,7 @@ def main() -> int:
         "trajectories": per_traj,
     }
     dest = out_dir / "rollout_vp.json"
-    dest.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    dest.write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     if fields_dir is not None:
         index_path = fields_dir / "index.json"
         index_path.write_text(

@@ -32,7 +32,7 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from multibaseline.dynamic_graph_surrogates import DynamicGraphSurrogate  # noqa: E402
-from multibaseline.losses import weighted_mse  # noqa: E402
+from multibaseline.losses import balanced_relative_l2, weighted_mse  # noqa: E402
 from multibaseline.perf import enable_fast_math, selection_indices  # noqa: E402
 from multibaseline.rollout import (  # noqa: E402
     ROLLOUT_CSV_FIELDS,
@@ -62,7 +62,9 @@ def build_graph_model(args):
     entry = payload["trajectories"][0]
     import h5py  # noqa: E402
 
-    with h5py.File(entry["hdf5_path"], "r") as handle:
+    from multibaseline.contract import resolve_hdf5_path
+
+    with h5py.File(resolve_hdf5_path(args.manifest, entry["hdf5_path"]), "r") as handle:
         points = np.asarray(handle["points_world_m"], dtype=np.float32)
     if args.limit_volume_points is not None:
         points = points[: int(args.limit_volume_points)]
@@ -129,8 +131,28 @@ def run_epoch(
     max_samples: int | None = None,
     num_workers: int = 0,
     batch_forward: bool = True,
+    mean: torch.Tensor | None = None,
+    std: torch.Tensor | None = None,
+    eps_u: float = 1.0e-8,
+    eps_p: float = 1.0e-8,
 ) -> dict[str, float]:
     training = optimizer is not None
+    if mean is not None:
+        mean = mean.to(device)
+        std = std.to(device)
+
+    def _loss(prediction, target, mask, weight, samples=None):
+        if mean is not None and std is not None and samples is not None:
+            vol_t = torch.stack([s["volume_target"] for s in samples]).to(device)
+            vol_m = torch.stack([s["volume_mask"] for s in samples]).to(device)
+            sur_t = torch.stack([s["surface_target"] for s in samples]).to(device)
+            sur_m = torch.stack([s["surface_mask"] for s in samples]).to(device)
+            return balanced_relative_l2(
+                prediction, vol_t, vol_m, weight, mean, std, eps_u=eps_u, eps_p=eps_p
+            ).mean() + balanced_relative_l2(
+                prediction, sur_t, sur_m, weight, mean, std, eps_u=eps_u, eps_p=eps_p
+            ).mean()
+        return weighted_mse(prediction, target, mask, weight)
     model.train(training)
     if training:
         random.shuffle(indices)
@@ -149,7 +171,7 @@ def run_epoch(
                 target = torch.stack([s["target_state"] for s in samples]).to(device)
                 mask = torch.stack([s["target_mask"] for s in samples]).to(device)
                 weight = torch.stack([s["weight"] for s in samples]).to(device)
-                loss = weighted_mse(prediction, target, mask, weight)
+                loss = _loss(prediction, target, mask, weight, samples)
                 if training:
                     loss.backward()
                 total += float(loss.detach()) * len(samples)
@@ -160,8 +182,9 @@ def run_epoch(
                     target = sample["target_state"].to(device)
                     mask = sample["target_mask"].to(device)
                     weight = sample["weight"].to(device)
-                    loss = weighted_mse(
-                        prediction.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0), weight.unsqueeze(0)
+                    loss = _loss(
+                        prediction.unsqueeze(0), target.unsqueeze(0),
+                        mask.unsqueeze(0), weight.unsqueeze(0), [sample],
                     )
                     if training:
                         (loss / len(samples)).backward()
@@ -182,15 +205,15 @@ def main() -> None:
     parser.add_argument("--normalizer", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--epochs", type=int, default=500)
-    parser.add_argument("--patience", type=int, default=100)
+    parser.add_argument("--epochs", type=int, default=200)
+    parser.add_argument("--patience", type=int, default=1000000)
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--batch-forward", action=argparse.BooleanOptionalAction, default=True,
                         help="stack the whole group into one [B,N,C] forward (default on)")
     parser.add_argument("--num-workers", type=int, default=0,
                         help="prefetch workers for per-sample preparation (0 = inline)")
-    parser.add_argument("--validation-rollout-steps", type=int, default=0)
+    parser.add_argument("--validation-rollout-steps", type=int, default=49)
     parser.add_argument("--validation-rollout-max-trajs", type=int, default=0)
     parser.add_argument("--validation-rollout-batch-size", type=int, default=0)
     parser.add_argument("--k", type=int, default=16)
@@ -202,7 +225,7 @@ def main() -> None:
     parser.add_argument("--message-passing-steps", type=int, default=15)
     parser.add_argument("--history", type=int, default=0,
                         help="state frames: 0 = model default (mgn 1, gns 5)")
-    parser.add_argument("--config", type=Path, default=Path("configs/gh1_vol32x16x16_surface_persistent_graph.yaml"))
+    parser.add_argument("--config", type=Path, default=ROOT / "configs" / "robocfd4d_base.yaml")
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument(
         "--resume",
@@ -218,8 +241,8 @@ def main() -> None:
     parser.add_argument("--exclude-surface", action="store_true")
     parser.add_argument("--tf32", action=argparse.BooleanOptionalAction, default=True,
                         help="TF32 matmuls on A100/A800 (default on)")
-    parser.add_argument("--selection-samples", type=int, default=512,
-                        help="per-epoch checkpoint selection uses this many test samples (0 = all)")
+    parser.add_argument("--selection-samples", type=int, default=0,
+                        help="per-epoch checkpoint selection uses this many validation samples (0 = all)")
     args = parser.parse_args()
 
     if args.device.startswith("cuda") and not torch.cuda.is_available():
@@ -234,7 +257,6 @@ def main() -> None:
         # paper-faithful: MeshGraphNet 1 frame, GNS 5 frames
         args.history = 1 if args.variant == "mgn" else 5
     normalizer = StateNormalizer.from_json(args.normalizer)
-    # Final setting has no validation split -> select the best checkpoint on test.
     selection_split = resolve_selection_split(args.manifest)
     train_data = PersistentGraphDataset(
         args.manifest, "train", normalizer,
@@ -254,6 +276,10 @@ def main() -> None:
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=float(args.lr), weight_decay=1.0e-5
     )
+    mean = torch.as_tensor(normalizer.mean, dtype=torch.float32, device=device)
+    std = torch.as_tensor(normalizer.std, dtype=torch.float32, device=device)
+    eps_u = float(getattr(normalizer, "eps_u", 1.0e-8))
+    eps_p = float(getattr(normalizer, "eps_p", 1.0e-8))
     run_manifest = {
         "model": f"{args.variant}_persistent_surface",
         "history_frames": int(args.history),
@@ -274,7 +300,7 @@ def main() -> None:
         "mlp_hidden_size": args.mlp_hidden_size,
         "mlp_num_hidden_layers": args.mlp_num_hidden_layers,
         "message_passing_steps": args.message_passing_steps,
-        "loss_metric": "weighted_mse",
+        "loss_metric": "balanced_relative_l2 (vol+surf)",
         "tf32": fast_math,
         "selection_samples": int(args.selection_samples),
         "selection_split": selection_split,
@@ -292,9 +318,16 @@ def main() -> None:
         target = sample["target_state"].to(device)
         mask = sample["target_mask"].to(device)
         weight = sample["weight"].to(device)
-        loss = weighted_mse(
-            prediction.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0), weight.unsqueeze(0)
-        )
+        pred_b = prediction.unsqueeze(0)
+        loss = balanced_relative_l2(
+            pred_b, sample["volume_target"].unsqueeze(0).to(device),
+            sample["volume_mask"].unsqueeze(0).to(device), weight.unsqueeze(0),
+            mean, std, eps_u=eps_u, eps_p=eps_p,
+        ).mean() + balanced_relative_l2(
+            pred_b, sample["surface_target"].unsqueeze(0).to(device),
+            sample["surface_mask"].unsqueeze(0).to(device), weight.unsqueeze(0),
+            mean, std, eps_u=eps_u, eps_p=eps_p,
+        ).mean()
         loss.backward()
         result = {
             "status": "passed",
@@ -323,7 +356,7 @@ def main() -> None:
     best_rollout_epoch = 0
     resume_path = args.output_dir / "checkpoint_last.pt"
     if args.resume and resume_path.is_file():
-        ckpt = torch.load(resume_path, map_location=device, weights_only=False)
+        ckpt = torch.load(resume_path, map_location=device, weights_only=True)
         model.load_state_dict(ckpt["model"])
         if ckpt.get("optimizer") is not None:
             try:
@@ -391,7 +424,7 @@ def main() -> None:
             writer.writeheader()
         train_indices = list(range(len(train_data)))
         # Per-epoch selection only needs enough test samples to rank epochs;
-        # the final metrics still use the full split (see --selection-samples).
+        # The final metrics use the full split.
         val_indices = selection_indices(
             val_data.samples, list(range(len(val_data))),
             int(args.selection_samples), seed=args.seed,
@@ -402,6 +435,7 @@ def main() -> None:
                 model, train_data, train_indices, device, optimizer,
                 batch_size=args.batch_size, max_samples=args.max_samples, num_workers=args.num_workers,
                 batch_forward=args.batch_forward,
+                mean=mean, std=std, eps_u=eps_u, eps_p=eps_p,
             )
             t_train = time.perf_counter()
             with torch.no_grad():
@@ -409,6 +443,7 @@ def main() -> None:
                     model, val_data, val_indices, device, None,
                     batch_size=args.batch_size, max_samples=args.max_samples, num_workers=args.num_workers,
                     batch_forward=args.batch_forward,
+                    mean=mean, std=std, eps_u=eps_u, eps_p=eps_p,
                 )
             rollout_metrics = maybe_rollout_metrics(
                 args, model, val_data, val_indices, device,

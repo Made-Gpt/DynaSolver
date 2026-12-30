@@ -1,4 +1,4 @@
-"""Compatibility wrapper for qianrui's mismatched V0 training entrypoint."""
+"""Compatibility wrapper for reference's mismatched V0 training entrypoint."""
 
 from __future__ import annotations
 

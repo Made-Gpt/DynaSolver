@@ -1,9 +1,9 @@
 """Dynamic-graph MGN-kNN / SDF-GNS surrogates for persistent surfaces.
 
-The qianrui Eulerian graph surrogates register one static point bank and one
+The reference Eulerian graph surrogates register one static point bank and one
 edge index.  With a persistent surface that moves between frames, edges and
 edge geometry must be recomputed per transition.  This module keeps the same
-encoder/processor/decoder architecture and hyperparameters as the qianrui
+encoder/processor/decoder architecture and hyperparameters as the reference
 models and only makes the kNN graph dynamic; a point-type channel is appended
 so surface and volume nodes remain distinguishable.
 """

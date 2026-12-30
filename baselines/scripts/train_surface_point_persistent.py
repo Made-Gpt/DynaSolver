@@ -43,8 +43,8 @@ if str(ROOT / "src") not in sys.path:
 from multibaseline.deeponet import PointDeepONet  # noqa: E402
 from multibaseline.dynamic_bsms import DynamicSurfaceBSMS  # noqa: E402
 from multibaseline.galerkin import PointGalerkinTransformer  # noqa: E402
-from multibaseline.graphs import GraphHierarchy  # noqa: E402
-from multibaseline.losses import weighted_mse  # noqa: E402
+from multibaseline.graphs import bsms_for_manifest  # noqa: E402
+from multibaseline.losses import balanced_relative_l2, weighted_mse  # noqa: E402
 from multibaseline.perf import enable_fast_math, selection_indices  # noqa: E402
 from multibaseline.rollout import (  # noqa: E402
     ROLLOUT_CSV_FIELDS,
@@ -60,7 +60,7 @@ from multibaseline.persistent_graph_dataset import (  # noqa: E402
 )
 
 
-def build_model(name: str, bsms_hierarchy: Path, *, deeponet_output_norm: bool = True):
+def build_model(name: str, bsms_hierarchy: Path | None, *, manifest: Path, deeponet_output_norm: bool = True):
     if name == "deeponet":
         # ``deeponet_output_norm=False`` reproduces the 2026-09-19 run, which
         # froze at the persistence loss (delta_ratio 0.010).
@@ -70,7 +70,7 @@ def build_model(name: str, bsms_hierarchy: Path, *, deeponet_output_norm: bool =
     if name == "galerkin_transformer":
         return PointGalerkinTransformer(boundary_dim=9)
     if name == "bsms":
-        hierarchy = GraphHierarchy.load(bsms_hierarchy)
+        hierarchy = bsms_for_manifest(manifest, bsms_hierarchy)
         return DynamicSurfaceBSMS(hierarchy, boundary_dim=9)
     raise ValueError(name)
 
@@ -118,8 +118,15 @@ def run_epoch(
     max_samples: int | None = None,
     num_workers: int = 0,
     batch_forward: bool = True,
+    mean: torch.Tensor | None = None,
+    std: torch.Tensor | None = None,
+    eps_u: float = 1.0e-8,
+    eps_p: float = 1.0e-8,
 ) -> dict[str, float]:
     training = optimizer is not None
+    if mean is not None:
+        mean = mean.to(device)
+        std = std.to(device)
     model.train(training)
     if training:
         random.shuffle(indices)
@@ -135,10 +142,19 @@ def run_epoch(
                 optimizer.zero_grad(set_to_none=True)
             if batch_forward:
                 prediction = run_batch(model, samples, device)
-                target = torch.stack([s["target_state"] for s in samples]).to(device)
-                mask = torch.stack([s["target_mask"] for s in samples]).to(device)
+                volume_target = torch.stack([s["volume_target"] for s in samples]).to(device)
+                volume_mask = torch.stack([s["volume_mask"] for s in samples]).to(device)
+                surface_target = torch.stack([s["surface_target"] for s in samples]).to(device)
+                surface_mask = torch.stack([s["surface_mask"] for s in samples]).to(device)
                 weight = torch.stack([s["weight"] for s in samples]).to(device)
-                loss = weighted_mse(prediction, target, mask, weight)
+                if mean is not None and std is not None:
+                    loss = balanced_relative_l2(
+                        prediction, volume_target, volume_mask, weight, mean, std, eps_u=eps_u, eps_p=eps_p
+                    ).mean() + balanced_relative_l2(
+                        prediction, surface_target, surface_mask, weight, mean, std, eps_u=eps_u, eps_p=eps_p
+                    ).mean()
+                else:
+                    loss = weighted_mse(prediction, volume_target, volume_mask, weight)
                 if training:
                     loss.backward()
                 total += float(loss.detach()) * len(samples)
@@ -146,12 +162,24 @@ def run_epoch(
             else:
                 for sample in samples:
                     prediction = run_sample(model, sample, device)
-                    target = sample["target_state"].to(device)
-                    mask = sample["target_mask"].to(device)
+                    volume_target = sample["volume_target"].to(device)
+                    volume_mask = sample["volume_mask"].to(device)
+                    surface_target = sample["surface_target"].to(device)
+                    surface_mask = sample["surface_mask"].to(device)
                     weight = sample["weight"].to(device)
-                    loss = weighted_mse(
-                        prediction.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0), weight.unsqueeze(0)
-                    )
+                    if mean is not None and std is not None:
+                        loss = balanced_relative_l2(
+                            prediction.unsqueeze(0), volume_target.unsqueeze(0), volume_mask.unsqueeze(0),
+                            weight.unsqueeze(0), mean, std, eps_u=eps_u, eps_p=eps_p,
+                        ).mean() + balanced_relative_l2(
+                            prediction.unsqueeze(0), surface_target.unsqueeze(0), surface_mask.unsqueeze(0),
+                            weight.unsqueeze(0), mean, std, eps_u=eps_u, eps_p=eps_p,
+                        ).mean()
+                    else:
+                        loss = weighted_mse(
+                            prediction.unsqueeze(0), volume_target.unsqueeze(0),
+                            volume_mask.unsqueeze(0), weight.unsqueeze(0)
+                        )
                     if training:
                         (loss / len(samples)).backward()
                     total += float(loss.detach())
@@ -169,24 +197,30 @@ def main() -> None:
     parser.add_argument("--normalizer", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--epochs", type=int, default=500)
-    parser.add_argument("--patience", type=int, default=100)
+    parser.add_argument("--epochs", type=int, default=200)
+    parser.add_argument("--patience", type=int, default=1000000)
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--batch-forward", action=argparse.BooleanOptionalAction, default=True,
                         help="stack the whole group into one [B,N,C] forward (default on)")
     parser.add_argument("--num-workers", type=int, default=0,
                         help="prefetch workers for per-sample preparation (0 = inline)")
-    parser.add_argument("--validation-rollout-steps", type=int, default=0)
+    parser.add_argument("--validation-rollout-steps", type=int, default=49)
     parser.add_argument("--validation-rollout-max-trajs", type=int, default=0)
     parser.add_argument("--validation-rollout-batch-size", type=int, default=0)
-    parser.add_argument("--bsms-hierarchy", type=Path, default=Path("metadata/graphs/gh1_vol32x16x16_persistent_surface_bsms_k12_d2.npz"))
-    parser.add_argument("--config", type=Path, default=Path("configs/gh1_vol32x16x16_surface_persistent_point.yaml"))
+    parser.add_argument("--bsms-hierarchy", type=Path, help="Optional BSMS topology. By default build from the manifest.")
+    parser.add_argument("--config", type=Path, default=ROOT / "configs" / "robocfd4d_base.yaml")
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument(
         "--resume",
         action="store_true",
         help="continue from <output-dir>/checkpoint_last.pt (model + optimizer + epoch)",
+    )
+    parser.add_argument(
+        "--checkpoint-every",
+        type=int,
+        default=0,
+        help="also save checkpoints/epoch_XXX.pt every N epochs (0 = off)",
     )
     parser.add_argument(
         "--lr",
@@ -210,8 +244,8 @@ def main() -> None:
     parser.add_argument("--exclude-surface", action="store_true")
     parser.add_argument("--tf32", action=argparse.BooleanOptionalAction, default=True,
                         help="TF32 matmuls on A100/A800 (default on)")
-    parser.add_argument("--selection-samples", type=int, default=512,
-                        help="per-epoch checkpoint selection uses this many test samples (0 = all)")
+    parser.add_argument("--selection-samples", type=int, default=0,
+                        help="per-epoch checkpoint selection uses this many validation samples (0 = all)")
     args = parser.parse_args()
 
     if args.device.startswith("cuda") and not torch.cuda.is_available():
@@ -223,7 +257,10 @@ def main() -> None:
     device = torch.device(args.device)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     normalizer = StateNormalizer.from_json(args.normalizer)
-    # Final setting has no validation split -> select the best checkpoint on test.
+    mean = torch.as_tensor(normalizer.mean, dtype=torch.float32)
+    std = torch.as_tensor(normalizer.std, dtype=torch.float32)
+    eps_u = float(getattr(normalizer, "eps_u", 1.0e-8))
+    eps_p = float(getattr(normalizer, "eps_p", 1.0e-8))
     selection_split = resolve_selection_split(args.manifest)
     train_data = PersistentGraphDataset(
         args.manifest, "train", normalizer,
@@ -240,6 +277,7 @@ def main() -> None:
     model = build_model(
         args.model,
         args.bsms_hierarchy,
+        manifest=args.manifest,
         deeponet_output_norm=args.deeponet_output_norm,
     ).to(device)
     optimizer = torch.optim.AdamW(
@@ -263,7 +301,7 @@ def main() -> None:
         "surface_method": "excluded_volume_only_control" if args.exclude_surface else "direct_stuff_surface_nodes",
         "node_type_channel": "appended_as_boundary_dim9",
         "bsms_reference_hierarchy": str(args.bsms_hierarchy.resolve())
-        if args.model == "bsms"
+        if args.model == "bsms" and args.bsms_hierarchy is not None
         else None,
     }
     (args.output_dir / "run_manifest.json").write_text(
@@ -306,9 +344,10 @@ def main() -> None:
     best_epoch = 0
     best_rollout = float("inf")
     best_rollout_epoch = 0
+    best_rollout_overall = float("inf")
     resume_path = args.output_dir / "checkpoint_last.pt"
     if args.resume and resume_path.is_file():
-        ckpt = torch.load(resume_path, map_location=device, weights_only=False)
+        ckpt = torch.load(resume_path, map_location=device, weights_only=True)
         model.load_state_dict(ckpt["model"])
         if ckpt.get("optimizer") is not None:
             try:
@@ -330,7 +369,12 @@ def main() -> None:
                     if value == value and value < best:
                         best, best_epoch = value, epoch_value
                     try:
-                        roll = float(row.get("validation_rollout_relative_l2", "nan"))
+                        roll = float(
+                            row.get(
+                                "validation_rollout_balanced",
+                                row.get("validation_rollout_relative_l2", "nan"),
+                            )
+                        )
                     except (TypeError, ValueError):
                         roll = float("nan")
                     if roll == roll and roll < best_rollout:
@@ -347,6 +391,12 @@ def main() -> None:
     # flushed); appending to that would produce a headerless file, so rewrite the
     # header whenever the file is missing or empty.
     need_header = (not history_path.is_file()) or history_path.stat().st_size == 0
+    if not need_header:
+        with history_path.open(newline="", encoding="utf-8") as _reader:
+            existing_header = next(csv.reader(_reader), None) or []
+        if "validation_rollout_velocity" not in existing_header:
+            history_path.replace(history_path.with_name("epoch_history.prev.csv"))
+            need_header = True
     if start_epoch == 1 and history_path.is_file() and not need_header:
         # A fresh (non-resume) start must never destroy an existing curve: keep it
         # beside the new file instead of truncating it.
@@ -376,7 +426,7 @@ def main() -> None:
             writer.writeheader()
         train_indices = list(range(len(train_data)))
         # Per-epoch selection only needs enough test samples to rank epochs;
-        # the final metrics still use the full split (see --selection-samples).
+        # The final metrics use the full split.
         val_indices = selection_indices(
             val_data.samples, list(range(len(val_data))),
             int(args.selection_samples), seed=args.seed,
@@ -387,6 +437,7 @@ def main() -> None:
                 model, train_data, train_indices, device, optimizer,
                 batch_size=args.batch_size, max_samples=args.max_samples, num_workers=args.num_workers,
                 batch_forward=args.batch_forward,
+                mean=mean, std=std, eps_u=eps_u, eps_p=eps_p,
             )
             t_train = time.perf_counter()
             with torch.no_grad():
@@ -394,6 +445,7 @@ def main() -> None:
                     model, val_data, val_indices, device, None,
                     batch_size=args.batch_size, max_samples=args.max_samples, num_workers=args.num_workers,
                     batch_forward=args.batch_forward,
+                    mean=mean, std=std, eps_u=eps_u, eps_p=eps_p,
                 )
             rollout_metrics = maybe_rollout_metrics(
                 args, model, val_data, val_indices, device,
@@ -421,6 +473,14 @@ def main() -> None:
                         "optimizer": optimizer.state_dict(),
                         "validation_loss": validation_metrics["loss"]},
                        args.output_dir / "checkpoint_last.pt")
+            checkpoint_every = int(getattr(args, "checkpoint_every", 0) or 0)
+            if checkpoint_every > 0 and epoch % checkpoint_every == 0:
+                ckpt_dir = args.output_dir / "checkpoints"
+                ckpt_dir.mkdir(exist_ok=True)
+                torch.save({"epoch": epoch, "model": model.state_dict(),
+                            "optimizer": optimizer.state_dict(),
+                            "validation_loss": validation_metrics["loss"]},
+                           ckpt_dir / f"epoch_{epoch:03d}.pt")
             if validation_metrics["loss"] < best:
                 best = validation_metrics["loss"]
                 best_epoch = epoch
@@ -428,14 +488,18 @@ def main() -> None:
                             "optimizer": optimizer.state_dict(),
                             "validation_loss": best},
                            args.output_dir / "checkpoint_best.pt")
-            rollout_mean = rollout_metrics.get("relative_l2_mean")
-            if rollout_mean is not None and rollout_mean < best_rollout:
-                best_rollout = rollout_mean
+            rollout_score = rollout_metrics.get("balanced_mean")
+            if rollout_score is None:
+                rollout_score = rollout_metrics.get("relative_l2_mean")
+            if rollout_score is not None and rollout_score < best_rollout:
+                best_rollout = rollout_score
                 best_rollout_epoch = epoch
+                best_rollout_overall = rollout_metrics.get("relative_l2_mean", best_rollout_overall)
                 torch.save({"epoch": epoch, "model": model.state_dict(),
                             "optimizer": optimizer.state_dict(),
                             "validation_loss": validation_metrics["loss"],
-                            "validation_rollout_relative_l2": best_rollout},
+                            "validation_rollout_balanced": best_rollout,
+                            "validation_rollout_relative_l2": rollout_metrics.get("relative_l2_mean")},
                            args.output_dir / "checkpoint_best_rollout.pt")
             if epoch - best_epoch >= args.patience:
                 break
@@ -444,7 +508,8 @@ def main() -> None:
                         "epochs_completed": epoch, "best_epoch": best_epoch,
                         "best_validation_loss": best,
                         "best_rollout_epoch": best_rollout_epoch,
-                        "best_validation_rollout_relative_l2": best_rollout,
+                        "best_validation_rollout_balanced": best_rollout,
+                        "best_validation_rollout_relative_l2": best_rollout_overall,
                         "status": "completed"},
                        indent=2) + "\n", encoding="utf-8"
         )

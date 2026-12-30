@@ -1,27 +1,7 @@
-"""DPOT (ICML 2024) wired to the WaterLily persistent contract.
+"""DPOT-3D with a real-cell indicator and zero padding to a 54³ cube.
 
-Upstream: ``thu-ml/DPOT`` (vendored at ``vendor/dpot``).  The paper's selling
-point is *large-scale pretraining then finetuning*: official weights live at
-https://huggingface.co/hzk17/DPOT (5 sizes, 7M -> 1B).  Training from scratch is
-possible but is a weaker baseline than the paper reports, so any run started
-without those weights must say so in the report.
-
-Contract mapping (all of it is recorded in the run manifest):
-
-* our per-frame state lives on a **regular 18x18x36 lattice** (11664 cell
-  centres), so the flat point set is reshaped back to a grid tensor.  No
-  point-cloud -> voxel projection is involved, which is what the older
-  "projection gate" objection was about.
-* ``DPOTNet3D`` hard-codes a **cubic** ``img_size``/``patch_size``, so the
-  18x18x36 field is right-padded to 36x36x36 and an extra "real cell" mask
-  channel is appended so the model can tell padding from physics.  The loss is
-  still computed only on the real 11664 cells.
-* upstream consumes the state field and appends normalised x/y/z/t channels
-  itself; our static geometry/wind features ride along as extra input channels
-  so every baseline sees the same inputs.
-* the model predicts a **residual** (``previous_state + delta``) like the other
-  persistent baselines.
-"""
+The patch size is six. Crop the predicted increment to the original lattice
+before adding it to the previous flow field."""
 
 from __future__ import annotations
 
@@ -31,6 +11,8 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from .lattice import DEFAULT_GRID
 
 VENDOR = Path(__file__).resolve().parents[2] / "vendor" / "dpot"
 
@@ -44,7 +26,7 @@ def _load_backbone():
     return DPOTNet3D
 
 
-class WaterLilyDPOT(nn.Module):
+class RoboCFDDPOT(nn.Module):
     """``[previous_state(4), static_fx(11), node_type(1)]`` -> next state (4).
 
     Parameters mirror ``DPOTNet3D``; ``img_size``/``patch_size`` are derived from
@@ -54,7 +36,7 @@ class WaterLilyDPOT(nn.Module):
     def __init__(
         self,
         *,
-        grid: tuple[int, int, int] = (18, 18, 36),
+        grid: tuple[int, int, int] = DEFAULT_GRID,
         cube: int | None = None,
         patch_size: int = 6,
         in_channels: int = 16,
@@ -163,10 +145,10 @@ class WaterLilyDPOT(nn.Module):
         return result[0] if squeeze else result
 
 
-def build_waterlily_dpot(**overrides) -> nn.Module:
+def build_robocfd_dpot(**overrides) -> nn.Module:
     """DPOT-3D with a cube auto-derived from the data grid."""
     kwargs = {
-        "grid": (18, 18, 36),
+        "grid": DEFAULT_GRID,
         "cube": None,
         "patch_size": 6,
         "in_channels": 16,
@@ -177,4 +159,4 @@ def build_waterlily_dpot(**overrides) -> nn.Module:
         "n_blocks": 4,
     }
     kwargs.update(overrides)
-    return WaterLilyDPOT(**kwargs)
+    return RoboCFDDPOT(**kwargs)

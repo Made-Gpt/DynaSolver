@@ -1,10 +1,7 @@
 schema_version: 1
 experiment_id: dynasolver_mini
 status: primary
-description: >-
-  Official DynaSolver flagship config (S=32, W=4, dual surface-volume latent
-  operator + RAPT + balanced nondim Rel-L2 loss) on RoboCFD-4D Base
-  (52x18x34 grid, 31,824 points, 50 frames, 72 train / 40 val (Mini8TV ablation split)).
+description: DynaSolver training on RoboCFD-4D Mini.
 paths:
   code_root: .
   data_root: ${DATA_DIR}
@@ -101,7 +98,3 @@ artifacts:
   write_history_json: true
   write_experiment_index: true
   link_train_log: true
-claim_boundary:
-  notes:
-  - Official paper Table 2 RoboCFD-4D Base config (23 robots, 368 trajectories = 72 train / 40 val (Mini8TV ablation split), 50 frames)
-  - Balanced nondim Rel-L2 loss (0.5 * Vel_RelL2 + 0.5 * Pre_RelL2) with RAPT replay schedule

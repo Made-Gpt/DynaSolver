@@ -1,39 +1,4 @@
-"""Official GNOT (thu-ml/GNOT, ICML 2023) wired to the WaterLily persistent contract.
-
-Upstream: ``vendor/gnot`` -- Hao et al., *GNOT: A General Neural Operator
-Transformer for Operator Learning* (`arXiv:2302.14376
-<https://arxiv.org/abs/2302.14376>`_).  The class used is ``models/mmgpt.py::GNOT``,
-i.e. the multi-input variant the paper reports as its main model.
-
-The vendor's interface, taken from its own loader (``data_utils.get_model``):
-
-    GNOT(trunk_size=input_dim + theta_dim, branch_sizes=[...], output_size=out_dim,
-         n_layers, n_hidden, n_head, attn_type, mlp_layers, act, space_dim,
-         n_experts, n_inner)
-    forward(g, u_p, inputs)
-
-* ``g``     a *batched* DGL graph whose ``ndata['x']`` holds ``[coords | input
-  function values]`` per node (the first ``space_dim`` columns are the
-  coordinates -- GNOT slices ``pos = x[:, :, 0:space_dim]``);
-* ``u_p``   ``[B, theta_dim]`` global parameters;
-* ``inputs`` a ``MultipleTensors`` of branch functions, each ``[B, N_i, f_i]``.
-
-The vendored "FNO-style" dataset in the same repo is the closest match to our
-setting -- the input function lives on the *same* mesh as the queries -- and it
-sets ``u_p = zeros([1])`` with the branch function being the field itself.  We do
-exactly that: nodes carry ``[coords(3) | features(16)]``, ``u_p`` is a single
-zero, and the 16-channel feature field is passed as one branch function.
-
-``forward`` returns the concatenation of all graphs' node outputs, i.e.
-``[B*N, out_dim]``; the adapter reshapes that back to ``[B, N, out_dim]`` so the
-rest of the pipeline is unchanged.  Output is the absolute next field, which is
-what the vendor trains against; ``residual=True`` is the documented ablation.
-
-Note: the vendored files use *absolute* imports (``from utils import ...``,
-``from models.mlp import ...``) and need ``dgl``, so they are loaded through
-temporary ``sys.modules`` aliases that are removed again -- the vendor cannot
-shadow this project's own modules.
-"""
+"""GNOT on RoboCFD-4D with per-point conditioning."""
 
 from __future__ import annotations
 
@@ -169,7 +134,7 @@ def _load_vendor_gnot():
     return gnot_class, multiple_tensors
 
 
-class WaterLilyGNOT(nn.Module):
+class RoboCFDGNOT(nn.Module):
     """``[previous_state(4), static_fx(11), node_type(1)]`` -> next state (4)."""
 
     name = "gnot"
@@ -223,7 +188,7 @@ class WaterLilyGNOT(nn.Module):
     ) -> torch.Tensor:
         """``features`` [B,N,C] or [N,C]; ``query_xyz`` [B,N,3] or [N,3]."""
         if features is None:
-            raise ValueError("WaterLilyGNOT needs the query-family feature vector")
+            raise ValueError("RoboCFDGNOT needs the query-family feature vector")
         squeeze = features.ndim == 2
         fx = features.unsqueeze(0) if squeeze else features
         batch, points, channels = fx.shape
@@ -266,7 +231,7 @@ class WaterLilyGNOT(nn.Module):
         return result[0] if squeeze else result
 
 
-def build_official_gnot_waterlily(**overrides) -> nn.Module:
+def build_official_gnot_adapter(**overrides) -> nn.Module:
     """Vendor GNOT (multi-input variant) sized for our feature contract."""
     kwargs = {
         "grid": DEFAULT_GRID,
@@ -275,4 +240,4 @@ def build_official_gnot_waterlily(**overrides) -> nn.Module:
         "residual": False,
     }
     kwargs.update(overrides)
-    return WaterLilyGNOT(**kwargs)
+    return RoboCFDGNOT(**kwargs)

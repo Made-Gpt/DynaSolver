@@ -1,35 +1,4 @@
-"""Official P3D (tum-pbs/P3D, ICLR 2026) wired to the WaterLily persistent contract.
-
-Upstream: ``vendor/p3d`` -- Holzschuh, Kohl, Redinger & Thuerey, *P3D: Highly
-Scalable 3D Neural Surrogates for Physics Simulations with Global Context*
-(`arXiv:2509.10186 <https://arxiv.org/abs/2509.10186>`_, MIT licence).  The
-package is imported from the vendored source tree because the PyPI release
-``p3d-surrogate`` declares ``requires-python >= 3.12`` while this project runs on
-3.11; the sources themselves contain no 3.12-only syntax.
-
-Official instantiation (their README):
-
-    from p3d_surrogate import P3D_S
-    model = P3D_S(channel_size=4, channel_size_out=4)
-    prediction = model(x).sample          # x: (batch, channels, depth, height, width)
-
-so the network is used exactly as published: channels-first 3-D grid in, an
-``Output3D`` with a ``.sample`` field out, single forward pass.  P3D is *also*
-trainable as a diffusion model, but the published backbone is a deterministic
-field-to-field map when fed the clean field (no timestep / class label / PDE
-parameter is passed, which the wrapper defaults to zero).
-
-Adaptation, and the only adaptation:
-
-* the flat ``[B, N, C]`` bank is reshaped to ``[B, C, X, Y, Z]``; the flatten
-  order is asserted once (``multibaseline.lattice``);
-* ``P3D_S`` mixes two stride-2 downsampling levels with window attention of size
-  4, and the vendor's own size bookkeeping then requires **every spatial axis to be
-  divisible by 16** -- verified empirically: 16/32/48/64 pass, 24 and 36 fail, and
-  non-cubic shapes such as 32x32x48 pass.  Our 18x18x36 lattice is therefore
-  zero-padded per axis to the next multiple of 16 -- (32, 32, 48) -- and cropped
-  back afterwards, so the loss still covers exactly the 11664 real lattice points.
-"""
+"""P3D with spatial padding to multiples of 16 and cropping to the input grid."""
 
 from __future__ import annotations
 
@@ -63,7 +32,7 @@ def _load_vendor_p3d():
     return {"S": P3D_S, "B": P3D_B, "L": P3D_L}
 
 
-class WaterLilyP3D(nn.Module):
+class RoboCFDP3D(nn.Module):
     """``[previous_state(4), static_fx(11), node_type(1)]`` -> next state (4)."""
 
     name = "p3d"
@@ -137,7 +106,7 @@ class WaterLilyP3D(nn.Module):
     ) -> torch.Tensor:
         """``features`` [B,N,C] or [N,C]; ``query_xyz`` is unused (see module doc)."""
         if features is None:
-            raise ValueError("WaterLilyP3D needs the query-family feature vector")
+            raise ValueError("RoboCFDP3D needs the query-family feature vector")
         squeeze = features.ndim == 2
         fx = features.unsqueeze(0) if squeeze else features
         batch, points, channels = fx.shape
@@ -179,8 +148,8 @@ class WaterLilyP3D(nn.Module):
         return result[0] if squeeze else result
 
 
-def build_official_p3d_waterlily(**overrides) -> nn.Module:
-    """Vendor P3D sized for our 18x18x36 lattice (absolute output by default)."""
+def build_official_p3d_adapter(**overrides) -> nn.Module:
+    """Vendor P3D sized for our 52x18x34 lattice (absolute output by default)."""
     kwargs = {
         "grid": DEFAULT_GRID,
         "input_channels": 16,
@@ -190,4 +159,4 @@ def build_official_p3d_waterlily(**overrides) -> nn.Module:
         "residual": False,
     }
     kwargs.update(overrides)
-    return WaterLilyP3D(**kwargs)
+    return RoboCFDP3D(**kwargs)

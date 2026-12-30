@@ -80,7 +80,9 @@ RAPT decouples autoregressive rollout generation from parallel block-causal supe
 
 ## Main Results & Pretrained Model Zoo (RoboCFD-4D Base)
 
-Full-rollout relative L2 errors (%) on **RoboCFD-4D Base** (84 test trajectories, 50 frames; lower is better; Mean L2 = (Avg. Vel + Avg. Pre) / 2). **Bold** denotes the best learned method and <u>underline</u> the second-best; *Persistence* is listed for reference. All pretrained checkpoints are available on [Dynasolver_Baselines](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines).
+Reported relative L2 errors (%) on **RoboCFD-4D Base**. Each rollout starts from the first frame and predicts the next 49 frames for each of 84 test trajectories. Mean L2 averages the velocity and pressure errors. Lower is better. **Bold** and <u>underline</u> mark the top two learned methods.
+
+The original evaluators use different masks and point weights. Use `--protocol common` for a comparison with the same scoring rule across methods. See [evaluation protocols](baselines/README.md#evaluation-protocols).
 
 <p align="center">
   <img src="assets/rollout_velocity_relL2.png" width="32%" alt="Velocity Rollout Relative L2">
@@ -120,14 +122,27 @@ Full-rollout relative L2 errors (%) on **RoboCFD-4D Base** (84 test trajectories
 
 ## Installation
 
-Requires Python >= 3.10 and PyTorch >= 2.2.
+Use Python 3.10+ and PyTorch 2.2+. The examples were tested on Linux with Python 3.11 and PyTorch 2.5.1.
 
 ```bash
 git clone https://github.com/Made-Gpt/DynaSolver.git
 cd DynaSolver
-conda create -n dynasolver python=3.10 -y && conda activate dynasolver
-pip install -r requirements.txt
+conda create -n dynasolver python=3.11 -y && conda activate dynasolver
+python -m pip install -r requirements.txt
 ```
+
+---
+
+## Quick Demo
+
+Try one real Base test trajectory (`a1_u4_yaw_m20`) on CPU. The first run downloads and verifies about 165 MB of data and model files. No full dataset or baseline setup is needed.
+
+```bash
+python scripts/demo.py --device cpu
+python scripts/demo.py --device cpu --offline --steps 49 --save-fields
+```
+
+The 49-step example gives about **26.81%** Mean L2 on this trajectory. See `runs/demo_a1/` for per-step metrics and the final predicted and reference fields in nondimensional units.
 
 ---
 
@@ -135,31 +150,35 @@ pip install -r requirements.txt
 
 ### 1. Download RoboCFD-4D
 
-Download the dataset from [RoboCFD-4D](https://modelscope.ai/datasets/Made-QianRui/RoboCFD-4D):
+Choose [RoboCFD-4D](https://modelscope.ai/datasets/Made-QianRui/RoboCFD-4D) Base for the results above or Mini for shorter training runs. Mini has no independent test split.
 
 ```bash
 export DATA_DIR=./data
 
-# RoboCFD-4D Base (368 trajectories: 216 train / 68 val / 84 test, 50 frames)
+# RoboCFD-4D Base (48 GB, 216 train / 68 val / 84 test, 50 frames each)
 MODELSCOPE_ENDPOINT=https://www.modelscope.ai \
 modelscope download --dataset Made-QianRui/RoboCFD-4D \
   --include "processed/52_18_34/base/*" \
   --local_dir "${DATA_DIR}/RoboCFD-4D"
 
-# RoboCFD-4D Mini (112 trajectories: 72 train / 40 val)
+python scripts/verify_dataset.py --subset base
+
+# RoboCFD-4D Mini (14.6 GB, 72 train / 40 val)
 MODELSCOPE_ENDPOINT=https://www.modelscope.ai \
 modelscope download --dataset Made-QianRui/RoboCFD-4D \
   --include "processed/52_18_34/mini/*" \
   --local_dir "${DATA_DIR}/RoboCFD-4D"
+
+python scripts/verify_dataset.py --subset mini
 ```
 
-Expected data layout:
+Both manifests use paths relative to their own directory. The verification command checks both manifests, the training normalizer and every HDF5 file.
 
 ```text
 ${DATA_DIR}/
 ├── RoboCFD-4D/processed/52_18_34/
-│   ├── base/  (datasets/*.h5, manifest.json, temporal_manifest.json, normalizer_train216.json)
-│   └── mini/  (datasets/*.h5, manifest.json, temporal_manifest.json, normalizer_train72.json)
+│   ├── base/  (datasets/<robot>/*.h5, manifest.json, temporal_manifest.json, normalizer_train216.json)
+│   └── mini/  (datasets/<robot>/*.h5, manifest.json, temporal_manifest.json, normalizer_train72.json)
 └── checkpoints/
     ├── dynasolver/       (checkpoint_best_rollout.pt, config.snapshot.yaml, normalizer.json, run_manifest.json)
     └── baselines/<name>/ (checkpoint_best_rollout.pt, normalizer.json, summary.json)
@@ -167,7 +186,7 @@ ${DATA_DIR}/
 
 ### 2. Download Pretrained Checkpoints
 
-Download checkpoints from [Dynasolver_Baselines](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines):
+The downloader checks the weights and accompanying files from [Dynasolver_Baselines](https://modelscope.ai/models/Made-QianRui/Dynasolver_Baselines) automatically.
 
 ```bash
 # List all available checkpoints
@@ -175,6 +194,9 @@ python scripts/download_checkpoints.py --list
 
 # Download DynaSolver
 python scripts/download_checkpoints.py --model dynasolver --out-dir "${DATA_DIR}/checkpoints"
+
+# Verify a local download offline
+python scripts/download_checkpoints.py --model dynasolver --verify-only
 
 # Download specific baselines or all 24 checkpoints
 python scripts/download_checkpoints.py --model unet dilresnet linearno mgn --out-dir "${DATA_DIR}/checkpoints"
@@ -185,40 +207,49 @@ python scripts/download_checkpoints.py --all --out-dir "${DATA_DIR}/checkpoints"
 
 ## Training & Evaluation
 
+For a quick check, add `--max-test-trajs 1 --max-steps 4` to an evaluation command. Each run writes metrics to `rollout_vp.json` under its output directory.
+
 ### DynaSolver
 
-```bash
-# Single-trajectory quick demo (downloads 1 test case + pretrained DynaSolver)
-python scripts/demo.py --device cuda --steps 49
+Run these commands from the repository root. Training uses CUDA by default. Pass `--device cpu` for a CPU run.
 
-# Evaluate pretrained DynaSolver on RoboCFD-4D Base
+```bash
+# Evaluate the published Base checkpoint
 bash scripts/dynasolver/eval_base.sh
 
-# Train DynaSolver on RoboCFD-4D Base
+# Train from scratch on one of the two splits
 bash scripts/dynasolver/train_base.sh
-
-# Train DynaSolver on RoboCFD-4D Mini
 bash scripts/dynasolver/train_mini.sh
+
+# Evaluate your Mini model on its validation split
+python -m dynasolver.eval --run-dir ./runs/dynasolver_mini --output-dir ./runs/eval_mini \
+  --split validation --protocol selection \
+  --manifest "${DATA_DIR}/RoboCFD-4D/processed/52_18_34/mini/temporal_manifest.json"
 ```
 
-### 23 Baselines
+### Baselines
 
-Each baseline has its own self-contained shell script under `scripts/baselines/` (default `MODE=eval`; set `MODE=train` to train from scratch). See [`baselines/README.md`](baselines/README.md) for upstream backbone setup.
+Persistence uses only the Base data. Each learned baseline has a launcher in `scripts/baselines/`. The [baseline guide](baselines/README.md) covers all 23 models and their dependencies.
 
 ```bash
-# Evaluate a pretrained baseline (e.g., U-Net, MGN, DeepONet, Galerkin-Transformer)
-bash scripts/baselines/unet.sh
-bash scripts/baselines/mgn.sh
-bash scripts/baselines/deeponet.sh
-bash scripts/baselines/galerkin_transformer.sh
+# Persistence
+bash scripts/baselines/persistence.sh
 
-# Train a baseline from scratch
+# U-Net
+python -m pip install -r baselines/requirements-unet.txt
+python baselines/scripts/fetch_vendors.py --only realpdebench
+python scripts/download_checkpoints.py --model unet
+bash scripts/baselines/unet.sh
+
+# Train U-Net from scratch
 MODE=train bash scripts/baselines/unet.sh
 ```
 
 ---
 
 ## Citation
+
+The linked arXiv preprint is an earlier version. The results above refer to the RoboCFD-4D release in this repository.
 
 ```bibtex
 @article{qian2026dynasolver,

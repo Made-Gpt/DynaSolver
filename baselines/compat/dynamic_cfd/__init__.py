@@ -1,4 +1,4 @@
-"""Compatibility namespace for the unmodified qianrui training scripts."""
+"""Compatibility namespace for the unmodified reference training scripts."""
 
 from pkgutil import extend_path
 

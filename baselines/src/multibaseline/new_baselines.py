@@ -1,7 +1,7 @@
 """Adapters for newly added official baseline backbones.
 
 The vendor implementations are imported without modification.  These
-adapters only package the canonical WaterLily transition tensors and map the
+adapters only package the canonical RoboCFD transition tensors and map the
 native outputs to the four CFD state channels.
 """
 
@@ -10,7 +10,7 @@ from __future__ import annotations
 import importlib
 import sys
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
 
 import torch
 from torch import nn
@@ -106,11 +106,13 @@ class LinearNOTransitionAdapter(nn.Module):
     def forward(self, features: torch.Tensor) -> torch.Tensor:
         if features.ndim != 3 or features.shape[-1] != self.input_dim:
             raise ValueError(f"LinearNO expects [B,N,{self.input_dim}], got {tuple(features.shape)}")
-        return self.backbone(_as_data(features))
+        # The pinned AirfRANS forward adds and removes its own batch axis.
+        # Evaluate each point cloud independently and keep the outer batch.
+        return torch.stack([self.backbone(SimpleNamespace(x=cloud)) for cloud in features])
 
 
 class MSPTTransitionAdapter(nn.Module):
-    """Package WaterLily coordinates/features for official MSPT."""
+    """Package RoboCFD coordinates/features for official MSPT."""
 
     def __init__(self, backbone: nn.Module, feature_dim: int = 9) -> None:
         super().__init__()
@@ -151,15 +153,3 @@ class ABUPTTransitionAdapter(nn.Module):
             surface_query_position=surface_query_position,
             volume_query_position=volume_query_position,
         )
-
-
-def _as_data(features: torch.Tensor) -> Any:
-    """Create the small PyG-like object expected by the vendor LinearNO."""
-    class Data:
-        pass
-
-    data = Data()
-    # Keep the batch dim: the vendor forward understands [N, C] (single cloud)
-    # and [B, N, C] (batched) - see the patch note in the vendored file.
-    data.x = features[0] if features.shape[0] == 1 else features
-    return data

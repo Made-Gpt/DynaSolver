@@ -1,14 +1,4 @@
-"""Surface-query datasets over the shared stride-2 WaterLily cache.
-
-The cache stores volume cells on the fixed 32x16x16 stride-2 lattice and a
-per-frame padded surface point set.  Surface rows are re-voxelized per frame
-in the qianrui grid64 schema and therefore carry no cross-frame material
-identity.  Models whose native API can evaluate at arbitrary output query
-coordinates (for example GINO) can still supervise the surface by treating
-the t+1 surface point coordinates as output queries and the interpolated
-surface field as their targets.  This module only builds those inputs and
-does not import any vendor model.
-"""
+"""Construct volume and surface queries for the next frame without importing vendor models."""
 
 from __future__ import annotations
 
@@ -21,6 +11,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from .contract import resolve_hdf5_path
 from .normalization import StateNormalizer
 
 
@@ -45,7 +36,7 @@ def _load_records(manifest: str | Path, split: str) -> list[SurfaceTrajectoryRec
             SurfaceTrajectoryRecord(
                 trajectory_id=str(entry["trajectory_id"]),
                 split=str(entry["split"]),
-                hdf5_path=Path(entry["hdf5_path"]),
+                hdf5_path=resolve_hdf5_path(manifest, entry["hdf5_path"]),
                 speed_m_per_s=float(entry.get("speed_m_per_s") or 8.0),
                 points=int(entry["points"]),
                 frames=int(entry["frames"]),

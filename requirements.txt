@@ -7,3 +7,4 @@ timm>=0.9
 einops>=0.7
 tqdm>=4.65
 modelscope>=1.18
+requests>=2.28

@@ -14,7 +14,6 @@ from .rich_adapters import (
     DeepONetInput,
     OfficialDeepONetInput,
     FourChannelOutputAdapter,
-    GraphInput,
     GridInput,
     NativeGraphAdapter,
     NativeGridAdapter,

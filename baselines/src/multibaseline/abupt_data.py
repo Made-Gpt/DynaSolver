@@ -1,4 +1,4 @@
-"""Deterministic anchor/query packing for the WaterLily AB-UPT adapter."""
+"""Deterministic anchor/query packing for the RoboCFD AB-UPT adapter."""
 
 from __future__ import annotations
 

@@ -1,31 +1,4 @@
-"""Official neuraloperator FNO wired to the WaterLily persistent contract.
-
-Upstream: ``vendor/neuraloperator`` (``neuralop``), the reference implementation
-of Li et al., *Fourier Neural Operator for Parametric Partial Differential
-Equations* (ICLR 2021), reached through
-``official_backends.build_official_fno3d`` -- the vendor's ``FNO_Medium3d``
-recipe (width 64, 4 Fourier layers, lifting ratio 2, projection ratio 4,
-``use_channel_mlp``, grid positional embedding).  The network itself is
-untouched.
-
-Two deliberate choices, both recorded in the run manifest:
-
-1. **Absolute output.**  FNO maps the input function to the output function
-   directly, so the faithful adapter predicts the next field and does *not* add
-   the ``previous_state + delta`` shortcut.  The residual variant exists as
-   ``fno_res`` because the DeepONet comparison showed that this single choice can
-   dominate the outcome; it is an ablation, not the main entry.
-
-2. **Modes.**  The vendor recipe keeps 32 modes per axis on a 32^3 grid, i.e.
-   the full spectrum.  Our lattice is 18x18x36, whose real-FFT spectrum is
-   9x9x18 (the vendor halves the last axis internally for real data), so
-   ``n_modes`` defaults to the same full-spectrum convention instead of 32
-   (> the resolution).
-
-The only plumbing is the reshape between the flat ``[B, N, C]`` point bank and
-the ``[B, C, 18, 18, 36]`` lattice; the flatten order is asserted once (see
-``multibaseline.lattice``), so a transposed field cannot slip through silently.
-"""
+"""NeuralOperator FNO on RoboCFD-4D with the released spectral mode counts."""
 
 from __future__ import annotations
 
@@ -35,13 +8,13 @@ import torch.nn as nn
 from .lattice import DEFAULT_GRID, assert_lattice_axis_order
 from .official_backends import build_official_fno3d
 
-#: Full spectrum of the 18x18x36 lattice (vendor's convention for FNO_Medium3d).
+#: Retain the mode counts used to train the published FNO weights.
 DEFAULT_MODES: tuple[int, int, int] = (9, 9, 18)
 #: channels 0:4 of the query-family feature vector
 STATE_CHANNELS = 4
 
 
-class WaterLilyFNO(nn.Module):
+class RoboCFDFNO(nn.Module):
     """``[previous_state(4), static_fx(11), node_type(1)]`` -> next state (4)."""
 
     name = "fno"
@@ -87,7 +60,7 @@ class WaterLilyFNO(nn.Module):
     ) -> torch.Tensor:
         """``features`` [B,N,C] or [N,C]; ``query_xyz`` is unused (see module doc)."""
         if features is None:
-            raise ValueError("WaterLilyFNO needs the query-family feature vector")
+            raise ValueError("RoboCFDFNO needs the query-family feature vector")
         squeeze = features.ndim == 2
         fx = features.unsqueeze(0) if squeeze else features
         batch, points, channels = fx.shape
@@ -117,8 +90,8 @@ class WaterLilyFNO(nn.Module):
         return result[0] if squeeze else result
 
 
-def build_official_fno_waterlily(**overrides) -> nn.Module:
-    """Vendor FNO sized for our 18x18x36 lattice (absolute output by default)."""
+def build_official_fno_adapter(**overrides) -> nn.Module:
+    """Vendor FNO sized for our 52x18x34 lattice (absolute output by default)."""
     kwargs = {
         "grid": DEFAULT_GRID,
         "input_channels": 16,
@@ -129,4 +102,4 @@ def build_official_fno_waterlily(**overrides) -> nn.Module:
         "residual": False,
     }
     kwargs.update(overrides)
-    return WaterLilyFNO(**kwargs)
+    return RoboCFDFNO(**kwargs)

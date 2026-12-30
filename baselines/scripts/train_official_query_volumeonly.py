@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Volume-only training of GINO / GAOT-3D on the persistent volume cache."""
+"""Train query and grid baselines on the RoboCFD-4D point bank."""
 
 from __future__ import annotations
 
@@ -28,10 +28,11 @@ import numpy as np
 import torch
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
+for path in (ROOT / "src", ROOT.parent):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
 
-from multibaseline.losses import weighted_mse  # noqa: E402
+from multibaseline.losses import balanced_relative_l2, weighted_mse  # noqa: E402
 from multibaseline.perf import enable_fast_math, selection_indices  # noqa: E402
 from multibaseline.rollout import (  # noqa: E402
     ROLLOUT_CSV_FIELDS,
@@ -120,7 +121,7 @@ CNO_ARMS = ("cno",)
 GRAPHVIT_ARMS = ("graphvit",)
 
 #: DilResNet, the dilated-residual turbulence baseline (Stachenfeld et al.,
-#: ICLR 2022; see src/multibaseline/dilresnet_waterlily.py for provenance).
+#: ICLR 2022; see src/multibaseline/dilresnet_adapter.py for provenance).
 DILRESNET_ARMS = ("dilresnet",)
 
 #: Graph Attention Network (Velickovic et al., ICLR 2018) over the 6-NN lattice.
@@ -210,6 +211,8 @@ def run_sample(
         )
         return prediction[0]
     if name == "gaot":
+        from multibaseline.gaot3d_adapter import run_gaot_forward
+
         prediction = run_gaot_forward(
             model, pos=xyz, features=features, query_pos=xyz
         )
@@ -238,7 +241,7 @@ def run_sample(
         return outputs["volume"]
     if name in QUERY_FORWARD_ARMS:
         # Both consume the query-family feature vector and return the next
-        # state; DPOT reshapes back to its 18x18x36 lattice internally.
+        # state; DPOT reshapes back to its 52x18x34 lattice internally.
         return model(query_xyz=xyz, features=features)
     if name in DEEPONET_OFFICIAL_ARMS:
         # the adapter slices to its own channel width internally (the state-only
@@ -262,7 +265,7 @@ def run_batch(
     fall back to per-sample forwards, keeping the result identical either way.
     """
     if name == "gaot":
-        from multibaseline.gaot3d_waterlily import run_gaot_forward_batched
+        from multibaseline.gaot3d_adapter import run_gaot_forward_batched
         return run_gaot_forward_batched(
             model,
             pos_list=[s["xyz"].to(device) for s in samples],
@@ -301,25 +304,25 @@ def build_model(name: str, feature_dim: int = QUERY_FEATURE_DIM):
         from multibaseline.official_backends import build_official_gino
         return build_official_gino(in_channels=int(feature_dim), out_channels=4)
     if name == "gaot":
-        from multibaseline.gaot3d_waterlily import build_waterlily_gaot3d
-        return build_waterlily_gaot3d(
+        from multibaseline.gaot3d_adapter import build_robocfd_gaot3d
+        return build_robocfd_gaot3d(
             input_channels=int(feature_dim),
             latent_tokens=(8, 8, 8),
             k_neighbors=16,
             radius=0.08,
         )
     if name == "abupt":
-        from multibaseline.abupt_waterlily import WaterLilyABUPT
-        return WaterLilyABUPT(dim=192, state_channels=int(feature_dim))
+        from multibaseline.abupt_adapter import RoboCFDABUPT
+        return RoboCFDABUPT(dim=192, state_channels=int(feature_dim))
     if name == "transolver":
-        from multibaseline.transolver_waterlily import build_official_transolver
+        from multibaseline.transolver_adapter import build_official_transolver
         return build_official_transolver(fun_dim=int(feature_dim), out_dim=4)
     if name == "transolver_official_recipe":
         # Fairness control: the same official files, but the published recipe
         # (upstream exp_*.py defaults) instead of our larger configuration.
         # Everything else -- residual output, 16-channel input contract, batch
         # size, epochs, seed 17, full-test selection -- is identical.
-        from multibaseline.transolver_waterlily import build_official_transolver
+        from multibaseline.transolver_adapter import build_official_transolver
         return build_official_transolver(
             fun_dim=int(feature_dim),
             out_dim=4,
@@ -330,92 +333,92 @@ def build_model(name: str, feature_dim: int = QUERY_FEATURE_DIM):
             mlp_ratio=1,
         )
     if name == "dpot":
-        from multibaseline.dpot_waterlily import build_waterlily_dpot
-        return build_waterlily_dpot(in_channels=int(feature_dim), out_channels=4)
+        from multibaseline.dpot_adapter import build_robocfd_dpot
+        return build_robocfd_dpot(in_channels=int(feature_dim), out_channels=4)
     if name == "fno":
         # Vendor neuraloperator FNO_Medium3d recipe, absolute output (faithful).
-        from multibaseline.fno_waterlily import build_official_fno_waterlily
-        return build_official_fno_waterlily(input_channels=int(feature_dim))
+        from multibaseline.fno_adapter import build_official_fno_adapter
+        return build_official_fno_adapter(input_channels=int(feature_dim))
     if name == "fno_res":
         # Ablation: same network, prediction expressed as prev + delta.
-        from multibaseline.fno_waterlily import build_official_fno_waterlily
-        return build_official_fno_waterlily(
+        from multibaseline.fno_adapter import build_official_fno_adapter
+        return build_official_fno_adapter(
             input_channels=int(feature_dim), residual=True
         )
     if name == "unet":
         # Vendor RealPDEBench Unet3d, instantiated exactly as their loader does.
-        from multibaseline.unet_waterlily import build_official_unet_waterlily
-        return build_official_unet_waterlily(input_channels=int(feature_dim))
+        from multibaseline.unet_adapter import build_official_unet_adapter
+        return build_official_unet_adapter(input_channels=int(feature_dim))
     if name == "unet_res":
         # Ablation: same network, prediction expressed as prev + delta.
-        from multibaseline.unet_waterlily import build_official_unet_waterlily
-        return build_official_unet_waterlily(
+        from multibaseline.unet_adapter import build_official_unet_adapter
+        return build_official_unet_adapter(
             input_channels=int(feature_dim), residual=True
         )
     if name == "gnot":
         # Vendor GNOT (multi-input variant), absolute next field.
-        from multibaseline.gnot_waterlily import build_official_gnot_waterlily
-        return build_official_gnot_waterlily(feature_dim=int(feature_dim))
+        from multibaseline.gnot_adapter import build_official_gnot_adapter
+        return build_official_gnot_adapter(feature_dim=int(feature_dim))
     if name == "gnot_res":
         # Ablation: same network, prediction expressed as prev + delta.
-        from multibaseline.gnot_waterlily import build_official_gnot_waterlily
-        return build_official_gnot_waterlily(
+        from multibaseline.gnot_adapter import build_official_gnot_adapter
+        return build_official_gnot_adapter(
             feature_dim=int(feature_dim), residual=True
         )
     if name == "p3d":
         # Vendor P3D backbone, single forward pass on the clean field.
-        from multibaseline.p3d_waterlily import build_official_p3d_waterlily
-        return build_official_p3d_waterlily(input_channels=int(feature_dim))
+        from multibaseline.p3d_adapter import build_official_p3d_adapter
+        return build_official_p3d_adapter(input_channels=int(feature_dim))
     if name == "p3d_res":
         # Ablation: same network, prediction expressed as prev + delta.
-        from multibaseline.p3d_waterlily import build_official_p3d_waterlily
-        return build_official_p3d_waterlily(
+        from multibaseline.p3d_adapter import build_official_p3d_adapter
+        return build_official_p3d_adapter(
             input_channels=int(feature_dim), residual=True
         )
     if name == "mwt":
         # Vendor RealPDEBench multiwavelet transformer, absolute next field.
-        from multibaseline.mwt_waterlily import build_official_mwt_waterlily
-        return build_official_mwt_waterlily(input_channels=int(feature_dim))
+        from multibaseline.mwt_adapter import build_official_mwt_adapter
+        return build_official_mwt_adapter(input_channels=int(feature_dim))
     if name == "uno":
-        from multibaseline.uno_waterlily import build_official_uno_waterlily
-        return build_official_uno_waterlily(input_channels=int(feature_dim))
+        from multibaseline.uno_adapter import build_official_uno_adapter
+        return build_official_uno_adapter(input_channels=int(feature_dim))
     if name == "cno":
-        from multibaseline.cno_waterlily import build_official_cno_waterlily
-        return build_official_cno_waterlily(input_channels=int(feature_dim))
+        from multibaseline.cno_adapter import build_official_cno_adapter
+        return build_official_cno_adapter(input_channels=int(feature_dim))
     if name == "graphvit":
-        from multibaseline.graphvit_waterlily import build_official_graphvit_waterlily
-        return build_official_graphvit_waterlily(input_channels=int(feature_dim))
+        from multibaseline.graphvit_adapter import build_official_graphvit_adapter
+        return build_official_graphvit_adapter(input_channels=int(feature_dim))
     if name in DILRESNET_ARMS:
         # DilResNet (dilated residual CNN, Stachenfeld et al. ICLR 2022):
         # full resolution everywhere, dilated convs for the receptive field,
         # absolute output, no lattice padding.
-        from multibaseline.dilresnet_waterlily import build_official_dilresnet_waterlily
-        return build_official_dilresnet_waterlily(input_channels=int(feature_dim))
+        from multibaseline.dilresnet_adapter import build_official_dilresnet_adapter
+        return build_official_dilresnet_adapter(input_channels=int(feature_dim))
     if name in GAT_ARMS:
         # GAT (Velickovic et al. ICLR 2018) over the cached 6-NN lattice graph.
-        from multibaseline.gat_waterlily import build_official_gat_waterlily
-        return build_official_gat_waterlily(input_channels=int(feature_dim))
+        from multibaseline.gat_adapter import build_official_gat_adapter
+        return build_official_gat_adapter(input_channels=int(feature_dim))
     if name == "mwt_res":
         # Ablation: same network, prediction expressed as prev + delta.
-        from multibaseline.mwt_waterlily import build_official_mwt_waterlily
-        return build_official_mwt_waterlily(
+        from multibaseline.mwt_adapter import build_official_mwt_adapter
+        return build_official_mwt_adapter(
             input_channels=int(feature_dim), residual=True
         )
     if name == "deeponet":
         # Official RealPDEBench 3-D CNN DeepONet; branch sees the same 16
         # channels every other arm gets (state + static_fx + node_type).
-        from multibaseline.deeponet_model import build_official_deeponet_waterlily
-        return build_official_deeponet_waterlily(input_channels=int(feature_dim))
+        from multibaseline.deeponet_model import build_official_deeponet_adapter
+        return build_official_deeponet_adapter(input_channels=int(feature_dim))
     if name == "deeponet_official_s4":
         # Ablation: branch sees only the 4 state channels (the most literal
         # reading of "the input function is the current state field").
-        from multibaseline.deeponet_model import build_official_deeponet_waterlily
-        return build_official_deeponet_waterlily(input_channels=4)
+        from multibaseline.deeponet_model import build_official_deeponet_adapter
+        return build_official_deeponet_adapter(input_channels=4)
     if name == "deeponet_official_res":
         # Ablation: identical official architecture, residual output.  Kept
         # beside the absolute form so both numbers can be reported.
-        from multibaseline.deeponet_model import build_official_deeponet_waterlily
-        return build_official_deeponet_waterlily(
+        from multibaseline.deeponet_model import build_official_deeponet_adapter
+        return build_official_deeponet_adapter(
             input_channels=int(feature_dim), residual=True
         )
     raise ValueError(name)
@@ -433,8 +436,15 @@ def run_epoch(
     max_samples: int | None = None,
     num_workers: int = 0,
     batch_forward: bool = True,
+    mean: torch.Tensor | None = None,
+    std: torch.Tensor | None = None,
+    eps_u: float = 1.0e-8,
+    eps_p: float = 1.0e-8,
 ) -> dict[str, float]:
     training = optimizer is not None
+    if mean is not None:
+        mean = mean.to(device)
+        std = std.to(device)
     model.train(training)
     if training:
         random.shuffle(indices)
@@ -450,11 +460,20 @@ def run_epoch(
                 optimizer.zero_grad(set_to_none=True)
             if batch_forward:
                 prediction = run_batch(model, name, samples, device)
-                target = torch.stack([s["target_state"] for s in samples]).to(device)
-                mask = torch.stack([s["target_mask"] for s in samples]).to(device)
+                volume_target = torch.stack([s["volume_target"] for s in samples]).to(device)
+                volume_mask = torch.stack([s["volume_mask"] for s in samples]).to(device)
+                surface_target = torch.stack([s["surface_target"] for s in samples]).to(device)
+                surface_mask = torch.stack([s["surface_mask"] for s in samples]).to(device)
                 weight = torch.stack([s["weight"] for s in samples]).to(device)
                 pred_b = prediction.unsqueeze(0) if prediction.ndim == 2 else prediction
-                loss = weighted_mse(pred_b, target, mask, weight)
+                if mean is not None and std is not None:
+                    loss = balanced_relative_l2(
+                        pred_b, volume_target, volume_mask, weight, mean, std, eps_u=eps_u, eps_p=eps_p
+                    ).mean() + balanced_relative_l2(
+                        pred_b, surface_target, surface_mask, weight, mean, std, eps_u=eps_u, eps_p=eps_p
+                    ).mean()
+                else:
+                    loss = weighted_mse(pred_b, volume_target, volume_mask, weight)
                 if training:
                     loss.backward()
                 total += float(loss.detach()) * len(samples)
@@ -462,13 +481,24 @@ def run_epoch(
             else:
                 for sample in samples:
                     prediction = run_sample(model, name, sample, device)
-                    target = sample["target_state"].to(device)
-                    mask = sample["target_mask"].to(device)
+                    volume_target = sample["volume_target"].to(device)
+                    volume_mask = sample["volume_mask"].to(device)
+                    surface_target = sample["surface_target"].to(device)
+                    surface_mask = sample["surface_mask"].to(device)
                     weight = sample["weight"].to(device)
                     pred_b = prediction.unsqueeze(0) if prediction.ndim == 2 else prediction
-                    loss = weighted_mse(
-                        pred_b, target.unsqueeze(0), mask.unsqueeze(0), weight.unsqueeze(0)
-                    )
+                    if mean is not None and std is not None:
+                        loss = balanced_relative_l2(
+                            pred_b, volume_target.unsqueeze(0), volume_mask.unsqueeze(0),
+                            weight.unsqueeze(0), mean, std, eps_u=eps_u, eps_p=eps_p,
+                        ).mean() + balanced_relative_l2(
+                            pred_b, surface_target.unsqueeze(0), surface_mask.unsqueeze(0),
+                            weight.unsqueeze(0), mean, std, eps_u=eps_u, eps_p=eps_p,
+                        ).mean()
+                    else:
+                        loss = weighted_mse(
+                            pred_b, volume_target.unsqueeze(0), volume_mask.unsqueeze(0), weight.unsqueeze(0)
+                        )
                     if training:
                         (loss / len(samples)).backward()
                     total += float(loss.detach())
@@ -507,16 +537,22 @@ def main() -> None:
     parser.add_argument("--normalizer", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--epochs", type=int, default=500)
-    parser.add_argument("--patience", type=int, default=100)
+    parser.add_argument("--epochs", type=int, default=200)
+    parser.add_argument("--patience", type=int, default=1000000)
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--batch-size", type=int, default=4)
-    parser.add_argument("--config", type=Path, default=Path("configs/gh1_vol32x16x16_surface_persistent_query_volumeonly.yaml"))
+    parser.add_argument("--config", type=Path, default=ROOT / "configs" / "robocfd4d_base.yaml")
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument(
         "--resume",
         action="store_true",
         help="continue from <output-dir>/checkpoint_last.pt (model + optimizer + epoch)",
+    )
+    parser.add_argument(
+        "--checkpoint-every",
+        type=int,
+        default=0,
+        help="also save checkpoints/epoch_XXX.pt every N epochs (0 = off)",
     )
     parser.add_argument(
         "--lr", type=float, default=1.0e-4, help="AdamW learning rate"
@@ -525,10 +561,10 @@ def main() -> None:
     parser.add_argument("--limit-volume-points", type=int)
     parser.add_argument("--num-workers", type=int, default=0,
                         help="prefetch workers for per-sample preparation (0 = inline)")
-    parser.add_argument("--validation-rollout-steps", type=int, default=0,
+    parser.add_argument("--validation-rollout-steps", type=int, default=49,
                         help="AR rollout validation: 0 = off, <0 = full trajectory, >0 = cap")
     parser.add_argument("--validation-rollout-max-trajs", type=int, default=0,
-                        help="rollout trajectories (0 = all test trajectories)")
+                        help="rollout trajectories (0 = all validation trajectories)")
     parser.add_argument("--validation-rollout-batch-size", type=int, default=0,
                         help="trajectories advanced together per forward (0 = 4)")
     parser.add_argument("--query-feature-dim", type=int, default=QUERY_FEATURE_DIM,
@@ -541,8 +577,8 @@ def main() -> None:
                         help="zero boundary_feat (final baseline contract, default on)")
     parser.add_argument("--tf32", action=argparse.BooleanOptionalAction, default=True,
                         help="TF32 matmuls on A100/A800 (default on)")
-    parser.add_argument("--selection-samples", type=int, default=512,
-                        help="per-epoch checkpoint selection uses this many test samples (0 = all)")
+    parser.add_argument("--selection-samples", type=int, default=0,
+                        help="per-epoch checkpoint selection uses this many validation samples (0 = all)")
     args = parser.parse_args()
     if args.device.startswith("cuda") and not torch.cuda.is_available():
         raise RuntimeError("CUDA requested but unavailable")
@@ -553,7 +589,10 @@ def main() -> None:
     device = torch.device(args.device)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     normalizer = StateNormalizer.from_json(args.normalizer)
-    # Final setting has no validation split -> select the best checkpoint on test.
+    mean = torch.as_tensor(normalizer.mean, dtype=torch.float32)
+    std = torch.as_tensor(normalizer.std, dtype=torch.float32)
+    eps_u = float(getattr(normalizer, "eps_u", 1.0e-8))
+    eps_p = float(getattr(normalizer, "eps_p", 1.0e-8))
     selection_split = resolve_selection_split(args.manifest)
     train_data = PersistentGraphDataset(
         args.manifest, "train", normalizer,
@@ -597,7 +636,7 @@ def main() -> None:
         "selection_split": selection_split,
         "drop_boundary": bool(args.drop_boundary),
         "num_workers": int(args.num_workers),
-        "surface_method": "grid24_vol_surf_surface_cells_included",
+        "surface_method": "grid_surface_and_volume",
     }
     (args.output_dir / "run_manifest.json").write_text(
         json.dumps(run_manifest, indent=2) + "\n", encoding="utf-8"
@@ -635,9 +674,10 @@ def main() -> None:
     best_epoch = 0
     best_rollout = float("inf")
     best_rollout_epoch = 0
+    best_rollout_overall = float("inf")
     resume_path = args.output_dir / "checkpoint_last.pt"
     if args.resume and resume_path.is_file():
-        ckpt = torch.load(resume_path, map_location=device, weights_only=False)
+        ckpt = torch.load(resume_path, map_location=device, weights_only=True)
         model.load_state_dict(ckpt["model"])
         if ckpt.get("optimizer") is not None:
             try:
@@ -659,7 +699,12 @@ def main() -> None:
                     if value == value and value < best:
                         best, best_epoch = value, epoch_value
                     try:
-                        roll = float(row.get("validation_rollout_relative_l2", "nan"))
+                        roll = float(
+                            row.get(
+                                "validation_rollout_balanced",
+                                row.get("validation_rollout_relative_l2", "nan"),
+                            )
+                        )
                     except (TypeError, ValueError):
                         roll = float("nan")
                     if roll == roll and roll < best_rollout:
@@ -676,6 +721,14 @@ def main() -> None:
     # flushed); appending to that would produce a headerless file, so rewrite the
     # header whenever the file is missing or empty.
     need_header = (not history_path.is_file()) or history_path.stat().st_size == 0
+    if not need_header:
+        with history_path.open(newline="", encoding="utf-8") as _reader:
+            existing_header = next(csv.reader(_reader), None) or []
+        if "validation_rollout_velocity" not in existing_header:
+            # Old (pre-breakdown) curve: keep it beside the new one so the new
+            # header with the split metrics can be written.
+            history_path.replace(history_path.with_name("epoch_history.prev.csv"))
+            need_header = True
     if start_epoch == 1 and history_path.is_file() and not need_header:
         # A fresh (non-resume) start must never destroy an existing curve: keep it
         # beside the new file instead of truncating it.
@@ -699,7 +752,7 @@ def main() -> None:
             writer.writeheader()
         train_indices = list(range(len(train_data)))
         # Per-epoch selection only needs enough test samples to rank epochs;
-        # the final metrics still use the full split (see --selection-samples).
+        # The final metrics use the full split.
         val_indices = selection_indices(
             val_data.samples, list(range(len(val_data))),
             int(args.selection_samples), seed=args.seed,
@@ -710,6 +763,7 @@ def main() -> None:
                 model, train_data, train_indices, device, optimizer,
                 name=args.model, batch_size=args.batch_size, max_samples=args.max_samples,
                 num_workers=args.num_workers, batch_forward=args.batch_forward,
+                mean=mean, std=std, eps_u=eps_u, eps_p=eps_p,
             )
             t_train = time.perf_counter()
             with torch.no_grad():
@@ -717,6 +771,7 @@ def main() -> None:
                     model, val_data, val_indices, device, None,
                     name=args.model, batch_size=args.batch_size, max_samples=args.max_samples,
                     num_workers=args.num_workers, batch_forward=args.batch_forward,
+                    mean=mean, std=std, eps_u=eps_u, eps_p=eps_p,
                 )
             rollout_metrics = maybe_rollout_metrics(
                 args, model, val_data, val_indices, device,
@@ -740,25 +795,41 @@ def main() -> None:
                              "gpu_reserved_MiB": round(gpu_reserved, 1),
                              "samples": train_metrics.get("samples", 0)})
             stream.flush()
-            torch.save({"epoch": epoch, "model": model.state_dict(),
+            # NeuralOperator adds constructor kwargs (including Python callables)
+            # under this key. The release reconstructs the model from its config.
+            weights = model.state_dict()
+            weights.pop("_metadata", None)
+            torch.save({"epoch": epoch, "model": weights,
                         "optimizer": optimizer.state_dict(),
                         "validation_loss": validation_metrics["loss"]},
                        args.output_dir / "checkpoint_last.pt")
+            checkpoint_every = int(getattr(args, "checkpoint_every", 0) or 0)
+            if checkpoint_every > 0 and epoch % checkpoint_every == 0:
+                ckpt_dir = args.output_dir / "checkpoints"
+                ckpt_dir.mkdir(exist_ok=True)
+                torch.save({"epoch": epoch, "model": weights,
+                            "optimizer": optimizer.state_dict(),
+                            "validation_loss": validation_metrics["loss"]},
+                           ckpt_dir / f"epoch_{epoch:03d}.pt")
             if validation_metrics["loss"] < best:
                 best = validation_metrics["loss"]
                 best_epoch = epoch
-                torch.save({"epoch": epoch, "model": model.state_dict(),
+                torch.save({"epoch": epoch, "model": weights,
                             "optimizer": optimizer.state_dict(),
                             "validation_loss": best},
                            args.output_dir / "checkpoint_best.pt")
-            rollout_mean = rollout_metrics.get("relative_l2_mean")
-            if rollout_mean is not None and rollout_mean < best_rollout:
-                best_rollout = rollout_mean
+            rollout_score = rollout_metrics.get("balanced_mean")
+            if rollout_score is None:
+                rollout_score = rollout_metrics.get("relative_l2_mean")
+            if rollout_score is not None and rollout_score < best_rollout:
+                best_rollout = rollout_score
                 best_rollout_epoch = epoch
-                torch.save({"epoch": epoch, "model": model.state_dict(),
+                best_rollout_overall = rollout_metrics.get("relative_l2_mean", best_rollout_overall)
+                torch.save({"epoch": epoch, "model": weights,
                             "optimizer": optimizer.state_dict(),
                             "validation_loss": validation_metrics["loss"],
-                            "validation_rollout_relative_l2": best_rollout},
+                            "validation_rollout_balanced": best_rollout,
+                            "validation_rollout_relative_l2": rollout_metrics.get("relative_l2_mean")},
                            args.output_dir / "checkpoint_best_rollout.pt")
             if epoch - best_epoch >= args.patience:
                 break
@@ -766,7 +837,8 @@ def main() -> None:
             json.dumps({"model": run_manifest["model"], "epochs_completed": epoch,
                         "best_epoch": best_epoch, "best_validation_loss": best,
                         "best_rollout_epoch": best_rollout_epoch,
-                        "best_validation_rollout_relative_l2": best_rollout,
+                        "best_validation_rollout_balanced": best_rollout,
+                        "best_validation_rollout_relative_l2": best_rollout_overall,
                         "status": "completed"}, indent=2) + "\n", encoding="utf-8"
         )
 

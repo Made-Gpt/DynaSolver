@@ -129,17 +129,13 @@ def load_trajectory_manifest(
             )
 
         sha256 = entry.get("sha256")
-        if require_hashes and sha256 is None:
+        if (require_hashes or verify_hashes) and sha256 is None:
             raise ValueError(f"trajectories[{index}].sha256 is required")
         if sha256 is not None:
-            if not isinstance(sha256, str) or len(sha256) != 64:
+            if (not isinstance(sha256, str) or len(sha256) != 64
+                    or any(c not in "0123456789abcdefABCDEF" for c in sha256)):
                 raise ValueError(f"trajectories[{index}].sha256 must be 64 hexadecimal characters")
-            try:
-                int(sha256, 16)
-            except ValueError as error:
-                raise ValueError(
-                    f"trajectories[{index}].sha256 must be 64 hexadecimal characters"
-                ) from error
+            sha256 = sha256.lower()
             if verify_hashes:
                 digest = hashlib.sha256()
                 with hdf5_path.open("rb") as handle:
@@ -301,7 +297,7 @@ def validate_trajectory_hdf5(
         "link_velocity",
     }
     with h5py.File(path, "r") as handle:
-        global_geometry_v2 = handle.attrs.get("schema_id") == "waterlily_grid18_train_n11664_kinematic_globalgeom_v2"
+        global_geometry_v2 = str(handle.attrs.get("schema_id", "")).endswith("_kinematic_globalgeom_v2")
         if global_geometry_v2:
             required.add("geometry_fluid_mask")
             mask_tolerance_m = float(handle.attrs.get("geometry_mask_tolerance_m", -1.0))

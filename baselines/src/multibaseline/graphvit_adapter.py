@@ -1,39 +1,9 @@
-"""Official EAGLE / GraphViT mesh transformer on the WaterLily persistent lattice.
+"""EAGLE GraphViT adapted to the RoboCFD-4D lattice.
 
-Upstream: ``vendor/eagle_mesh_transformer`` -- the released code of Janny et al.,
-*EAGLE: Large-Scale Learning of Turbulent Fluid Dynamics with Mesh Transformers*
-(ICLR 2023, ``github.com/eagle-dataset/EagleMeshTransformer``, MIT).  The model the
-community calls **GraphViT** is ``Models/graphViT.py::GraphViT``: 4 GNN blocks on
-the mesh, pooling to a coarse cluster graph, 4 self-attention blocks there, and a
-GNN decoder back to the nodes.  Its output is already a residual
-(``next_state = state_hat[-1] + next_output``) and it re-injects ground truth at
-wall / input / disabled nodes at every step, exactly as the official protocol.
-
-Adaptations, all documented and minimal:
-
-1. **2-D -> 3-D.**  Three ``repeat(1, 1, 2)`` calls hard-coded the coordinate
-   dimension; they now read ``mesh_pos.shape[-1]`` (identical for 2-D).  The
-   official positional encoder already takes 3 coordinates (``pos_start=-3``).
-2. **Input contract.**  The released model consumes ``state(4) + node_type(9 one-hot)``.
-   Every other arm in this suite receives the same 16 channels
-   (``state(4) + static_fx(11) + node_type(1)``), so GraphViT is fed
-   ``state(4) + one-hot(9) + static_fx(11)`` and its node encoder is widened from
-   13 to 24 inputs.  Without this the baseline would be starved of wind direction,
-   sdf and surface normals that all its competitors see.
-3. **Clusters.**  EAGLE ships per-trajectory clusters.  Our lattice is identical in
-   every frame, so the official clustering (k-means + balanced assignment,
-   ``clusterize_eagle.py``) is run **once** and cached under ``metadata/graphs``.
-4. **Window.**  The official training window is 6 autoregressive frames; every arm
-   here is scored one-step, so the window is 2 and the previous frame is passed
-   twice -- this satisfies the model's ``for t in range(1, T)`` contract *without*
-   leaking the target into its boundary re-injection (with the official window the
-   re-injected values are the ground-truth next frame).
-
-``torch_scatter`` is the model's only non-torch dependency; ``scatter_sum`` is used
-three times, always as a sum over the node axis with a repeated index, which is
-exactly ``Tensor.index_add_``.  A shim is installed when the package is missing so
-the vendored file stays byte-identical apart from the 3-line 2-D->3-D fix.
-"""
+The vendor patch extends positional and edge embeddings to 3D. The node
+encoder accepts four flow channels, nine node classes and eleven static
+features. Both input frames use the previous state so the boundary update
+has no access to the next frame. Clusters are cached per grid."""
 
 from __future__ import annotations
 
@@ -45,16 +15,10 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from .lattice import DEFAULT_GRID, assert_lattice_axis_order
+from .lattice import DEFAULT_GRID, assert_lattice_axis_order, graph_cache_path
 from .official_backends import VENDOR
 
 EAGLE_VENDOR = VENDOR / "eagle_mesh_transformer"
-GRAPH_CACHE = (
-    Path(__file__).resolve().parents[2]
-    / "metadata"
-    / "graphs"
-    / "waterlily18_grid18_n11664_graphvit_k6_c32_v3.npz"
-)
 #: EAGLE's node classes (``Models/graphViT.py``); the one-hot has 9 slots.
 NODE_NORMAL, NODE_DISABLE, NODE_WALL = 0, 2, 6
 NODE_CLASSES = 9
@@ -153,7 +117,7 @@ def build_lattice_graph(
     *,
     k: int = DEFAULT_K,
     n_cluster: int = DEFAULT_CLUSTERS,
-    cache: Path = GRAPH_CACHE,
+    cache: Path | None = None,
 ) -> dict:
     """k-NN edges + EAGLE-style clusters for the fixed lattice (cached to disk).
 
@@ -166,19 +130,13 @@ def build_lattice_graph(
     added so the GNN's scatter sees ``N + 1`` rows).
     """
     expected_nodes = int(np.prod(grid))
-    cache_file = cache
-    if cache.is_file():
-        with np.load(cache) as data:
-            cached = {name: data[name] for name in data.files}
-        if int(cached.get("nodes", -1)) == expected_nodes:
-            return cached
-        # Cache was built for a different lattice: use a grid-specific file.
-        cache_file = cache.with_name(
-            f"{cache.stem}_grid{grid[0]}x{grid[1]}x{grid[2]}_n{expected_nodes}.npz"
-        )
-        if cache_file.is_file():
-            with np.load(cache_file) as data:
-                return {name: data[name] for name in data.files}
+    cache_file = Path(cache) if cache else graph_cache_path(f"graphvit_k{k}_c{n_cluster}_v3", grid)
+    if cache_file.is_file():
+        with np.load(cache_file) as data:
+            if (int(data["nodes"]) == expected_nodes and "grid" in data
+                    and tuple(data["grid"]) == tuple(grid) and int(data["k"]) == k
+                    and int(data["n_cluster"]) == n_cluster):
+                return {name: data[name] for name in ("edges", "clusters", "clusters_mask", "nodes")}
     from scipy.spatial import cKDTree
 
     axes = [np.linspace(0.0, 1.0, size) for size in grid]
@@ -208,7 +166,8 @@ def build_lattice_graph(
 
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
-        cache_file, edges=edges, clusters=clusters, clusters_mask=clusters_mask, nodes=nodes
+        cache_file, edges=edges, clusters=clusters, clusters_mask=clusters_mask, nodes=nodes,
+        grid=grid, k=k, n_cluster=n_cluster
     )
     return {
         "edges": edges,
@@ -218,7 +177,7 @@ def build_lattice_graph(
     }
 
 
-class WaterLilyGraphViT(nn.Module):
+class RoboCFDGraphViT(nn.Module):
     """EAGLE's GraphViT consuming the same 16-channel query-family contract."""
 
     name = "graphvit"
@@ -350,8 +309,8 @@ class WaterLilyGraphViT(nn.Module):
         return velocity_hat[0] if squeeze else velocity_hat
 
 
-def build_official_graphvit_waterlily(**overrides) -> nn.Module:
-    """EAGLE GraphViT sized for our 18x18x36 lattice (official residual output)."""
+def build_official_graphvit_adapter(**overrides) -> nn.Module:
+    """EAGLE GraphViT sized for our 52x18x34 lattice (official residual output)."""
     kwargs = {
         "grid": DEFAULT_GRID,
         "input_channels": 16,
@@ -359,4 +318,4 @@ def build_official_graphvit_waterlily(**overrides) -> nn.Module:
         "n_cluster": DEFAULT_CLUSTERS,
     }
     kwargs.update(overrides)
-    return WaterLilyGraphViT(**kwargs)
+    return RoboCFDGraphViT(**kwargs)

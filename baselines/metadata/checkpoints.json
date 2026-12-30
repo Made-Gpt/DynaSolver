@@ -13,6 +13,11 @@
       "dynasolver/normalizer.json",
       "dynasolver/run_manifest.json"
     ],
+    "aux_sha256": {
+      "dynasolver/config.snapshot.yaml": "5b71c56b2fe4ece1f2aba05125d41fd06cb659bb51e5f8f437064dc7f9692ff4",
+      "dynasolver/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3",
+      "dynasolver/run_manifest.json": "2025ab791fb5fd0350a0cb3a3e2f6f947a462babba84b4ae1e218f22812b7440"
+    },
     "params": 8620380,
     "size_mb": 33.02,
     "sha256": "63b425741a3e9cf7f0e525fcb6adc4bdce186bd6739ad484b7326e88320e577b",
@@ -54,6 +59,10 @@
         "test_avg_vel_rel_l2_pct": 23.0,
         "test_avg_pre_rel_l2_pct": 53.44,
         "test_mean_rel_l2_pct": 38.22
+      },
+      "aux_sha256": {
+        "baselines/abupt/summary.json": "6dceb2b2f601d383fc3caf3f4150eeab67609b1e8734df7d4663382589bfaffe",
+        "baselines/abupt/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -74,6 +83,10 @@
         "test_avg_vel_rel_l2_pct": 24.17,
         "test_avg_pre_rel_l2_pct": 57.35,
         "test_mean_rel_l2_pct": 40.76
+      },
+      "aux_sha256": {
+        "baselines/bsms/summary.json": "752461644691a538882a5d4fc21cdc02a8652724b90219b9105b0b4407f75926",
+        "baselines/bsms/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -94,6 +107,10 @@
         "test_avg_vel_rel_l2_pct": 34.29,
         "test_avg_pre_rel_l2_pct": 70.19,
         "test_mean_rel_l2_pct": 52.24
+      },
+      "aux_sha256": {
+        "baselines/cno/summary.json": "97c154547ea9da6835221518e7c942800a778359c077c1e61215df849cc644c1",
+        "baselines/cno/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -114,6 +131,10 @@
         "test_avg_vel_rel_l2_pct": 22.64,
         "test_avg_pre_rel_l2_pct": 56.86,
         "test_mean_rel_l2_pct": 39.75
+      },
+      "aux_sha256": {
+        "baselines/deeponet/summary.json": "c5e2e9afa040a72fdfc0ac12e774f77da2a1d65984a7e1ea65ca28cacdba6f00",
+        "baselines/deeponet/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -134,6 +155,10 @@
         "test_avg_vel_rel_l2_pct": 22.57,
         "test_avg_pre_rel_l2_pct": 49.52,
         "test_mean_rel_l2_pct": 36.05
+      },
+      "aux_sha256": {
+        "baselines/dilresnet/summary.json": "fb5ab82712a7dd63b7c8193a5b62e4c5cc33176271e30c90ef6f565b1a242412",
+        "baselines/dilresnet/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -154,6 +179,10 @@
         "test_avg_vel_rel_l2_pct": 35.79,
         "test_avg_pre_rel_l2_pct": 74.29,
         "test_mean_rel_l2_pct": 55.04
+      },
+      "aux_sha256": {
+        "baselines/dpot/summary.json": "f0c36541aac9b68cbc4a2467ab046af26ae41449a0093cbb191f4fe64a72248f",
+        "baselines/dpot/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -174,6 +203,10 @@
         "test_avg_vel_rel_l2_pct": 26.1,
         "test_avg_pre_rel_l2_pct": 59.07,
         "test_mean_rel_l2_pct": 42.58
+      },
+      "aux_sha256": {
+        "baselines/fno/summary.json": "329b064b12de0a543e94a0b21840a276b81ecb48cc8ebbb930348347c7e0e718",
+        "baselines/fno/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -194,6 +227,10 @@
         "test_avg_vel_rel_l2_pct": 25.68,
         "test_avg_pre_rel_l2_pct": 72.36,
         "test_mean_rel_l2_pct": 49.02
+      },
+      "aux_sha256": {
+        "baselines/galerkin_transformer/summary.json": "1f680ebe8bd7487574fd92b668a26fc1f28abf2821828974fb081760776e237e",
+        "baselines/galerkin_transformer/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -214,6 +251,10 @@
         "test_avg_vel_rel_l2_pct": 32.5,
         "test_avg_pre_rel_l2_pct": 69.3,
         "test_mean_rel_l2_pct": 50.9
+      },
+      "aux_sha256": {
+        "baselines/gaot/summary.json": "9215f583326289afaeb2a3c604ac62849dd080e3697c953d39bad65d2968fdf5",
+        "baselines/gaot/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -234,6 +275,10 @@
         "test_avg_vel_rel_l2_pct": 38.52,
         "test_avg_pre_rel_l2_pct": 75.07,
         "test_mean_rel_l2_pct": 56.8
+      },
+      "aux_sha256": {
+        "baselines/gat/summary.json": "65d7c2edb6fb3c80c3e8405800222cba71e0789b06884bc0d6e77de775b521c5",
+        "baselines/gat/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -254,6 +299,10 @@
         "test_avg_vel_rel_l2_pct": 33.58,
         "test_avg_pre_rel_l2_pct": 80.0,
         "test_mean_rel_l2_pct": 56.79
+      },
+      "aux_sha256": {
+        "baselines/gino/summary.json": "1d3e77664ad47c8bd3417705e7ed2ec4c4896d7c2d2fe839d4b43e85c5f42369",
+        "baselines/gino/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -274,6 +323,10 @@
         "test_avg_vel_rel_l2_pct": 34.4,
         "test_avg_pre_rel_l2_pct": 63.02,
         "test_mean_rel_l2_pct": 48.71
+      },
+      "aux_sha256": {
+        "baselines/gnot/summary.json": "1357384a538f6bc3446fab408f0ec939f88b491a77d33168eb77a0a939c138f2",
+        "baselines/gnot/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -294,6 +347,10 @@
         "test_avg_vel_rel_l2_pct": 23.4,
         "test_avg_pre_rel_l2_pct": 53.11,
         "test_mean_rel_l2_pct": 38.26
+      },
+      "aux_sha256": {
+        "baselines/gns/summary.json": "0d759d548cafb506b09c5fd0b70e7ad51c3b0d6580f705d387ecc4773c8de783",
+        "baselines/gns/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -314,6 +371,10 @@
         "test_avg_vel_rel_l2_pct": 23.66,
         "test_avg_pre_rel_l2_pct": 57.05,
         "test_mean_rel_l2_pct": 40.36
+      },
+      "aux_sha256": {
+        "baselines/graphvit/summary.json": "16eab9d3e6c6a9029ee6ca36ce65b1b210aa30c6d6f67771da3762e4db846fe8",
+        "baselines/graphvit/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -334,6 +395,10 @@
         "test_avg_vel_rel_l2_pct": 20.81,
         "test_avg_pre_rel_l2_pct": 55.16,
         "test_mean_rel_l2_pct": 37.99
+      },
+      "aux_sha256": {
+        "baselines/linearno/summary.json": "6fcb1661a66b397c77cdf2dc34b2cca01a18e1340f00dd34c5c4f51b647b2ce9",
+        "baselines/linearno/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -354,6 +419,10 @@
         "test_avg_vel_rel_l2_pct": 22.22,
         "test_avg_pre_rel_l2_pct": 53.83,
         "test_mean_rel_l2_pct": 38.02
+      },
+      "aux_sha256": {
+        "baselines/mgn/summary.json": "f169d703eb6d8ed7b422d7a805b143c726ddca34e8e85598d3675322e199d1a4",
+        "baselines/mgn/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -374,6 +443,10 @@
         "test_avg_vel_rel_l2_pct": 23.14,
         "test_avg_pre_rel_l2_pct": 56.34,
         "test_mean_rel_l2_pct": 39.74
+      },
+      "aux_sha256": {
+        "baselines/mspt/summary.json": "dc6fc3b55b4528b366c0279d56b02d5015f669f1f6e57507cbf7441a5774640e",
+        "baselines/mspt/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -394,6 +467,10 @@
         "test_avg_vel_rel_l2_pct": 50.08,
         "test_avg_pre_rel_l2_pct": 65.19,
         "test_mean_rel_l2_pct": 57.64
+      },
+      "aux_sha256": {
+        "baselines/mwt/summary.json": "cd73e79bc0e298ca6d1d12e58df7540ec0cd2047f3c3fdd2158394ff2b627abe",
+        "baselines/mwt/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -414,6 +491,10 @@
         "test_avg_vel_rel_l2_pct": 26.41,
         "test_avg_pre_rel_l2_pct": 53.27,
         "test_mean_rel_l2_pct": 39.84
+      },
+      "aux_sha256": {
+        "baselines/p3d/summary.json": "4c0a6776b54bdb3642aa2a8e255431b3e7589d3607628e6e084c1c4851167025",
+        "baselines/p3d/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -434,6 +515,10 @@
         "test_avg_vel_rel_l2_pct": 23.57,
         "test_avg_pre_rel_l2_pct": 64.4,
         "test_mean_rel_l2_pct": 43.98
+      },
+      "aux_sha256": {
+        "baselines/physgto/summary.json": "e42ffe1f5302bb96f06c78593b2158ec58b4ef02ac3ec46647c20fa95193dc16",
+        "baselines/physgto/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -454,6 +539,10 @@
         "test_avg_vel_rel_l2_pct": 23.28,
         "test_avg_pre_rel_l2_pct": 61.79,
         "test_mean_rel_l2_pct": 42.53
+      },
+      "aux_sha256": {
+        "baselines/transolver/summary.json": "32089c51d5150f53421e6a5b001aedec5c7d9430079626b8b64f0fd00d414039",
+        "baselines/transolver/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -474,6 +563,10 @@
         "test_avg_vel_rel_l2_pct": 21.33,
         "test_avg_pre_rel_l2_pct": 48.12,
         "test_mean_rel_l2_pct": 34.73
+      },
+      "aux_sha256": {
+        "baselines/unet/summary.json": "ccb4115fc6e97f86a47917772cff28afcc8df31212ee94c5ccf9dd8a7c881361",
+        "baselines/unet/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     },
     {
@@ -494,6 +587,10 @@
         "test_avg_vel_rel_l2_pct": 55.86,
         "test_avg_pre_rel_l2_pct": 188.72,
         "test_mean_rel_l2_pct": 122.29
+      },
+      "aux_sha256": {
+        "baselines/uno/summary.json": "069b68d128061a047e18b668d0cbcdb93f01b72a2758a432f5a812a8d67589ef",
+        "baselines/uno/normalizer.json": "058c5f2b9af2e382b1bffb12f3e0ffd4c26a5bac6df4a466bda5e8401cf548a3"
       }
     }
   ]

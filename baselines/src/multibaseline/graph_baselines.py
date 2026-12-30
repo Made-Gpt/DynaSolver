@@ -5,7 +5,6 @@ Isolated local copy used for fair mesh-graph baselines in this release.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Optional
 
 import numpy as np

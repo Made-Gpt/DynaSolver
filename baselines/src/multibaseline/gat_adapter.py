@@ -1,41 +1,4 @@
-"""Graph Attention Network (GAT) on the WaterLily lattice.
-
-Upstream reference: Velickovic, Cucurull, Casanova, Romero, Lio & Bengio,
-*Graph Attention Networks*, ICLR 2018 (arXiv:1710.10903); the authors' code is
-``github.com/PetarV-/GAT`` (TensorFlow).  The PyTorch implementation used here is
-``torch_geometric.nn.GATConv`` -- the de-facto reference PyTorch port, and
-already a dependency of this workspace (the GAOT-3D and BSMS arms import
-``torch_geometric``), so the arm adds **no** new dependency.
-
-Why this arm.  The table says locality is not enough (U-Net, CNO, DilResNet all
-beat the global-mixing operators) and that attention over a *mesh* is weak here
-(GAOT-3D 0.839x, GK-Transformer 0.638x, GraphViT 0.54x and still falling).  GAT is
-the oldest and most widely cited member of that family, and it is the cleanest
-control for "is it attention itself, or the learned token mixing on a lattice":
-it is plain multi-head attention over a fixed 6-NN graph, with no hierarchical
-coarsening (unlike GraphViT), no spectral basis (unlike GK-Transformer) and no
-learned latent queries (unlike Transolver/GAOT).
-
-Faithfulness notes:
-
-* released GAT is **node-feature only**: the attention coefficient is
-  ``LeakyReLU(a^T [W h_i || W h_j])`` over the two endpoint features, with no
-  edge features and no positional encoding.  We keep exactly that; the only
-  extra input is each node's coordinate appended to its features, which is
-  standard ``GATConv`` usage and changes no layer.
-* released defaults kept: multi-head attention, ELU nonlinearity, ``concat=True``
-  in the hidden layers and head-averaging in the output layer,
-  ``negative_slope=0.2``, self-loops added.  Two recorded deviations: attention
-  dropout is 0 (every arm in this suite trains without dropout) and the hidden
-  width is widened from the paper's PPI settings so the parameter count lands in
-  this table's range.
-* graph: the fixed 18x18x36 lattice -> k-NN graph (k=6, i.e. the 6 lattice
-  neighbours), built once and cached.  The point set is identical in every frame,
-  so the graph is static -- the same assumption the GraphViT arm uses.
-
-Output is the absolute next field; ``residual=True`` is available but not used in
-the headline table (no residual/ablation arms are being run).
-"""
+"""Graph Attention Network on a fixed six-neighbor lattice graph."""
 
 from __future__ import annotations
 
@@ -45,7 +8,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from .lattice import DEFAULT_GRID, assert_lattice_axis_order
+from .lattice import DEFAULT_GRID, assert_lattice_axis_order, graph_cache_path
 
 #: 6-NN: the face neighbours of a lattice node (matches the GraphViT arm's k=6).
 DEFAULT_K = 6
@@ -53,29 +16,25 @@ DEFAULT_HIDDEN = 128
 DEFAULT_HEADS = 8
 DEFAULT_LAYERS = 3
 DEFAULT_NEGATIVE_SLOPE = 0.2
-GRAPH_CACHE = (
-    Path(__file__).resolve().parents[2]
-    / "metadata"
-    / "graphs"
-    / "waterlily18_grid18_n11664_gat_k6.npz"
-)
 
 
 def build_lattice_knn_edges(
     grid: tuple[int, int, int] = DEFAULT_GRID,
     *,
     k: int = DEFAULT_K,
-    cache: Path = GRAPH_CACHE,
+    cache: Path | None = None,
 ) -> np.ndarray:
     """``[2, E]`` edge_index of the k-NN lattice graph (cached to disk).
 
     Built with a KD-tree on the axis-aligned node coordinates, then symmetrised,
     which on a rectangular lattice reproduces the 6 face neighbours exactly.
     """
-    cache = Path(cache)
+    cache = Path(cache) if cache else graph_cache_path(f"gat_k{k}", grid)
     if cache.is_file():
         with np.load(cache) as data:
-            return data["edge_index"]
+            if (int(data["nodes"]) == int(np.prod(grid)) and int(data["k"]) == k
+                    and "grid" in data and tuple(data["grid"]) == tuple(grid)):
+                return data["edge_index"]
     from scipy.spatial import cKDTree
 
     axes = [np.linspace(0.0, 1.0, size) for size in grid]
@@ -90,7 +49,7 @@ def build_lattice_knn_edges(
         (np.concatenate((source, target)), np.concatenate((target, source))), axis=0
     ).astype(np.int64)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(cache, edge_index=edge_index, nodes=nodes, k=k)
+    np.savez_compressed(cache, edge_index=edge_index, nodes=nodes, k=k, grid=grid)
     return edge_index
 
 
@@ -104,7 +63,7 @@ def _norm_layer(kind: str | None, channels: int) -> nn.Module:
     raise ValueError(f"unknown norm {kind!r}; use None, 'layer' or 'batch'")
 
 
-class WaterLilyGAT(nn.Module):
+class RoboCFDGAT(nn.Module):
     """``[previous_state(4), static_fx(11), node_type(1)]`` -> next state (4)."""
 
     name = "gat"
@@ -124,7 +83,7 @@ class WaterLilyGAT(nn.Module):
         norm: str | None = None,
         residual: bool = False,
         knn: int = DEFAULT_K,
-        cache: Path = GRAPH_CACHE,
+        cache: Path | None = None,
         check_axis_order: bool = True,
     ) -> None:
         super().__init__()
@@ -181,7 +140,7 @@ class WaterLilyGAT(nn.Module):
     ) -> torch.Tensor:
         """``features`` [B,N,C] or [N,C]; ``query_xyz`` [B,N,3] or [N,3]."""
         if features is None:
-            raise ValueError("WaterLilyGAT needs the query-family feature vector")
+            raise ValueError("RoboCFDGAT needs the query-family feature vector")
         squeeze = features.ndim == 2
         fx = features.unsqueeze(0) if squeeze else features
         batch, points, channels = fx.shape
@@ -223,8 +182,8 @@ class WaterLilyGAT(nn.Module):
         return result[0] if squeeze else result
 
 
-def build_official_gat_waterlily(**overrides) -> nn.Module:
-    """GAT sized for our 18x18x36 lattice (absolute output, 6-NN graph).
+def build_official_gat_adapter(**overrides) -> nn.Module:
+    """GAT sized for our 52x18x34 lattice (absolute output, 6-NN graph).
 
     ``hidden=128`` with 8 heads and three layers is ~1.08M parameters, i.e. the
     same range as UNO (1.55M) / Transolver (1.51M); the released PPI settings
@@ -245,4 +204,4 @@ def build_official_gat_waterlily(**overrides) -> nn.Module:
         "knn": DEFAULT_K,
     }
     kwargs.update(overrides)
-    return WaterLilyGAT(**kwargs)
+    return RoboCFDGAT(**kwargs)

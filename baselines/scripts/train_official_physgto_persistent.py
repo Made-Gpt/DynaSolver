@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from multibaseline.losses import weighted_mse  # noqa: E402
+from multibaseline.losses import balanced_relative_l2, weighted_mse  # noqa: E402
 from multibaseline.perf import enable_fast_math, selection_indices  # noqa: E402
 from multibaseline.rollout import (  # noqa: E402
     ROLLOUT_CSV_FIELDS,
@@ -97,7 +97,6 @@ def run_batch(model, samples: list[dict], device: torch.device, neighbors: int):
     own edge list (cached per coordinate set) so a batch that spans two robots
     stays correct.
     """
-    batch = len(samples)
     edges = torch.stack(
         [make_edges_cached(s["xyz"].numpy(), neighbors) for s in samples]
     ).to(device)
@@ -123,8 +122,28 @@ def run_epoch(
     max_samples: int | None = None,
     num_workers: int = 0,
     batch_forward: bool = True,
+    mean: torch.Tensor | None = None,
+    std: torch.Tensor | None = None,
+    eps_u: float = 1.0e-8,
+    eps_p: float = 1.0e-8,
 ) -> dict[str, float]:
     training = optimizer is not None
+    if mean is not None:
+        mean = mean.to(device)
+        std = std.to(device)
+
+    def _loss(prediction, target, mask, weight, samples=None):
+        if mean is not None and std is not None and samples is not None:
+            vol_t = torch.stack([s["volume_target"] for s in samples]).to(device)
+            vol_m = torch.stack([s["volume_mask"] for s in samples]).to(device)
+            sur_t = torch.stack([s["surface_target"] for s in samples]).to(device)
+            sur_m = torch.stack([s["surface_mask"] for s in samples]).to(device)
+            return balanced_relative_l2(
+                prediction, vol_t, vol_m, weight, mean, std, eps_u=eps_u, eps_p=eps_p
+            ).mean() + balanced_relative_l2(
+                prediction, sur_t, sur_m, weight, mean, std, eps_u=eps_u, eps_p=eps_p
+            ).mean()
+        return weighted_mse(prediction, target, mask, weight)
     model.train(training)
     if training:
         random.shuffle(indices)
@@ -143,7 +162,7 @@ def run_epoch(
                 target = torch.stack([s["target_state"] for s in samples]).to(device)
                 mask = torch.stack([s["target_mask"] for s in samples]).to(device)
                 weight = torch.stack([s["weight"] for s in samples]).to(device)
-                loss = weighted_mse(prediction, target, mask, weight)
+                loss = _loss(prediction, target, mask, weight, samples)
                 if training:
                     loss.backward()
                 total += float(loss.detach()) * len(samples)
@@ -154,8 +173,9 @@ def run_epoch(
                     target = sample["target_state"].to(device)
                     mask = sample["target_mask"].to(device)
                     weight = sample["weight"].to(device)
-                    loss = weighted_mse(
-                        prediction.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0), weight.unsqueeze(0)
+                    loss = _loss(
+                        prediction.unsqueeze(0), target.unsqueeze(0),
+                        mask.unsqueeze(0), weight.unsqueeze(0), [sample],
                     )
                     if training:
                         (loss / len(samples)).backward()
@@ -173,19 +193,19 @@ def main() -> None:
     parser.add_argument("--normalizer", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--epochs", type=int, default=500)
-    parser.add_argument("--patience", type=int, default=100)
+    parser.add_argument("--epochs", type=int, default=200)
+    parser.add_argument("--patience", type=int, default=1000000)
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--batch-forward", action=argparse.BooleanOptionalAction, default=True,
                         help="stack the whole group into one [B,N,C] forward (default on)")
     parser.add_argument("--num-workers", type=int, default=0,
                         help="prefetch workers for per-sample preparation (0 = inline)")
-    parser.add_argument("--validation-rollout-steps", type=int, default=0)
+    parser.add_argument("--validation-rollout-steps", type=int, default=49)
     parser.add_argument("--validation-rollout-max-trajs", type=int, default=0)
     parser.add_argument("--validation-rollout-batch-size", type=int, default=0)
     parser.add_argument("--neighbors", type=int, default=8)
-    parser.add_argument("--config", type=Path, default=Path("configs/gh1_vol32x16x16_surface_persistent_physgto.yaml"))
+    parser.add_argument("--config", type=Path, default=ROOT / "configs" / "robocfd4d_base.yaml")
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument("--max-samples", type=int)
     parser.add_argument("--limit-volume-points", type=int)
@@ -193,8 +213,8 @@ def main() -> None:
     parser.add_argument("--exclude-surface", action="store_true")
     parser.add_argument("--tf32", action=argparse.BooleanOptionalAction, default=True,
                         help="TF32 matmuls on A100/A800 (default on)")
-    parser.add_argument("--selection-samples", type=int, default=512,
-                        help="per-epoch checkpoint selection uses this many test samples (0 = all)")
+    parser.add_argument("--selection-samples", type=int, default=0,
+                        help="per-epoch checkpoint selection uses this many validation samples (0 = all)")
     args = parser.parse_args()
 
     if args.device.startswith("cuda") and not torch.cuda.is_available():
@@ -206,7 +226,6 @@ def main() -> None:
     device = torch.device(args.device)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     normalizer = StateNormalizer.from_json(args.normalizer)
-    # Final setting has no validation split -> select the best checkpoint on test.
     selection_split = resolve_selection_split(args.manifest)
     train_data = PersistentGraphDataset(
         args.manifest,
@@ -226,6 +245,10 @@ def main() -> None:
     )
     model = build_official_physgto_task2().to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1.0e-4, weight_decay=1.0e-5)
+    mean = torch.as_tensor(normalizer.mean, dtype=torch.float32, device=device)
+    std = torch.as_tensor(normalizer.std, dtype=torch.float32, device=device)
+    eps_u = float(getattr(normalizer, "eps_u", 1.0e-8))
+    eps_p = float(getattr(normalizer, "eps_p", 1.0e-8))
     run_manifest = {
         "model": "physgto_persistent_surface",
         "config": str(args.config.resolve()),
@@ -237,7 +260,7 @@ def main() -> None:
         "patience": args.patience,
         "seed": args.seed,
         "neighbors": args.neighbors,
-        "loss_metric": "weighted_mse",
+        "loss_metric": "balanced_relative_l2 (vol+surf)",
         "tf32": fast_math,
         "selection_samples": int(args.selection_samples),
         "selection_split": selection_split,
@@ -254,9 +277,16 @@ def main() -> None:
         target = sample["target_state"].to(device)
         mask = sample["target_mask"].to(device)
         weight = sample["weight"].to(device)
-        loss = weighted_mse(
-            prediction.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0), weight.unsqueeze(0)
-        )
+        pred_b = prediction.unsqueeze(0)
+        loss = balanced_relative_l2(
+            pred_b, sample["volume_target"].unsqueeze(0).to(device),
+            sample["volume_mask"].unsqueeze(0).to(device), weight.unsqueeze(0),
+            mean, std, eps_u=eps_u, eps_p=eps_p,
+        ).mean() + balanced_relative_l2(
+            pred_b, sample["surface_target"].unsqueeze(0).to(device),
+            sample["surface_mask"].unsqueeze(0).to(device), weight.unsqueeze(0),
+            mean, std, eps_u=eps_u, eps_p=eps_p,
+        ).mean()
         loss.backward()
         result = {
             "status": "passed",
@@ -294,7 +324,7 @@ def main() -> None:
         writer.writeheader()
         train_indices = list(range(len(train_data)))
         # Per-epoch selection only needs enough test samples to rank epochs;
-        # the final metrics still use the full split (see --selection-samples).
+        # The final metrics use the full split.
         val_indices = selection_indices(
             val_data.samples, list(range(len(val_data))),
             int(args.selection_samples), seed=args.seed,
@@ -310,6 +340,7 @@ def main() -> None:
                 batch_size=args.batch_size, neighbors=args.neighbors,
                 max_samples=args.max_samples, num_workers=args.num_workers,
                 batch_forward=args.batch_forward,
+                mean=mean, std=std, eps_u=eps_u, eps_p=eps_p,
             )
             t_train = time.perf_counter()
             with torch.no_grad():
@@ -318,6 +349,7 @@ def main() -> None:
                     batch_size=args.batch_size, neighbors=args.neighbors,
                     max_samples=args.max_samples, num_workers=args.num_workers,
                     batch_forward=args.batch_forward,
+                    mean=mean, std=std, eps_u=eps_u, eps_p=eps_p,
                 )
             rollout_metrics = maybe_rollout_metrics(
                 args,

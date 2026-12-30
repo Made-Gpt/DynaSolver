@@ -7,7 +7,7 @@ import numpy as np
 
 
 class StateNormalizer:
-    """Exact 4-channel G1 normalizer compatible with the qianrui contract."""
+    """Exact 4-channel G1 normalizer compatible with the reference contract."""
 
     def __init__(self, payload: dict) -> None:
         self.source_path: Path | None = None

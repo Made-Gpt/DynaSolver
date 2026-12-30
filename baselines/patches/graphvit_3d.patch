@@ -1,0 +1,38 @@
+--- a/Models/graphViT.py
++++ b/Models/graphViT.py
+@@ -77,3 +77,3 @@
+
+-        embed_dim = w_size + 4 * pos_length
++        embed_dim = w_size + 6 * pos_length
+
+@@ -100,3 +100,3 @@
+         super(GraphPooling, self).__init__()
+-        input_size = 128 + pos_length * 8
++        input_size = 128 + pos_length * 12
+
+@@ -130,3 +130,3 @@
+     def __init__(self, w_size, pos_length, state_size):
+-        pos_size = pos_length * 8
++        pos_size = pos_length * 12
+         super(GraphRetrieveSimple, self).__init__()
+@@ -159,5 +159,5 @@
+         self.encoder_node = MLP(input_size=9 + state_size, output_size=128, n_hidden=1, layer_norm=False)
+-        self.encoder_edge = MLP(input_size=3, output_size=128, n_hidden=1, layer_norm=False)
+-
+-        node_size = 128 + pos_length * 8
++        self.encoder_edge = MLP(input_size=4, output_size=128, n_hidden=1, layer_norm=False)
++
++        node_size = 128 + pos_length * 12
+         self.encoder_gn = nn.ModuleList(
+@@ -169,4 +169,4 @@
+
+-        senders = torch.gather(mesh_pos, -2, edges[..., 0].unsqueeze(-1).repeat(1, 1, 2))
+-        receivers = torch.gather(mesh_pos, -2, edges[..., 1].unsqueeze(-1).repeat(1, 1, 2))
++        senders = torch.gather(mesh_pos, -2, edges[..., 0].unsqueeze(-1).repeat(1, 1, mesh_pos.shape[-1]))
++        receivers = torch.gather(mesh_pos, -2, edges[..., 1].unsqueeze(-1).repeat(1, 1, mesh_pos.shape[-1]))
+
+@@ -198,3 +198,3 @@
+
+-        meshpos_by_cluster = torch.gather(mesh_pos, -2, clusters.reshape(B, -1, 1).repeat(1, 1, 2))
++        meshpos_by_cluster = torch.gather(mesh_pos, -2, clusters.reshape(B, -1, 1).repeat(1, 1, mesh_pos.shape[-1]))
+         meshpos_by_cluster = meshpos_by_cluster.reshape(*clusters.shape, -1)

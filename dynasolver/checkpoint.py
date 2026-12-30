@@ -44,9 +44,6 @@ def encode_state(
     return out
 
 
-@torch.no_grad()
-
-
 def make_model_args(cfg_model: dict) -> Namespace:
     use_long = bool(cfg_model.get("use_long_memory", True))
     placement = str(
@@ -89,6 +86,7 @@ def make_model_args(cfg_model: dict) -> Namespace:
         branch_mode=str(cfg_model.get("branch_mode", "unified")),
         cross_vs_scale_init=float(cfg_model.get("cross_vs_scale_init", 0.0)),
         share_cross_weights=bool(cfg_model.get("share_cross_weights", False)),
+        use_sv_cross=bool(cfg_model.get("use_sv_cross", True)),
         point_decoder_layers=int(cfg_model.get("point_decoder_layers", 0)),
     )
 
@@ -99,6 +97,7 @@ def load_trajectory_arrays(
     point_indices: np.ndarray,
     normalizer: DynamicStateNormalizer,
     speed: float | None,
+    fluid_only: bool = True,
 ) -> dict[str, Any]:
     # h5py fancy indexing requires strictly increasing indices.
     point_indices = np.asarray(point_indices, dtype=np.int64)
@@ -149,8 +148,9 @@ def load_trajectory_arrays(
     if surface_mask is not None:
         surface_mask = surface_mask[:, inv]
 
+    active = valid & fluid if fluid_only else valid
     state = np.stack(
-        [encode_state(normalizer, raw[t], valid[t] & fluid[t], speed) for t in range(frames)],
+        [encode_state(normalizer, raw[t], active[t], speed) for t in range(frames)],
         axis=0,
     )
     out = {
@@ -172,8 +172,6 @@ def load_trajectory_arrays(
 
 
 @torch.no_grad()
-
-
 def load_temporal_model(
     run_dir: Path,
     device: torch.device,
@@ -185,6 +183,8 @@ def load_temporal_model(
     manifest = load_json(run_dir / "run_manifest.json")
     snap = run_dir / "config.snapshot.yaml"
     cfg_path = snap if snap.is_file() else Path(str(manifest.get("config") or ""))
+    if not cfg_path.is_absolute() and not cfg_path.is_file():
+        cfg_path = run_dir / cfg_path
     if not cfg_path.is_file():
         raise FileNotFoundError(
             f"config.snapshot.yaml / manifest config missing under {run_dir}"
@@ -194,7 +194,7 @@ def load_temporal_model(
     ckpt_path = run_dir / checkpoint
     if not ckpt_path.is_file():
         raise FileNotFoundError(f"checkpoint not found: {ckpt_path}")
-    ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
     model.load_state_dict(ckpt["model"])
     model.eval()
     normalizer = DynamicStateNormalizer.from_dict(load_json(run_dir / "normalizer.json"))

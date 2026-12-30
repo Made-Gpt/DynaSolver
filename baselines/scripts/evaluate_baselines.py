@@ -1,24 +1,5 @@
 #!/usr/bin/env python3
-"""Test-split evaluation for the final 20-robot baselines (grid node set).
-
-Contract (matches the main experiment):
-  * node set = the 24x24x48 grid (27648 cells); surface cells are flagged by
-    ``surface_mask``, they are NOT a separate contiguous block.
-  * ``boundary_feat`` is zeroed (baselines never see boundary conditions).
-  * the loss weight is the HDF5 ``loss_weight`` (surface 1.5x).
-
-Reported per run:
-  * weighted MSE on all / volume-only / surface-only masked cells
-  * weighted relative L2, overall and per channel (u, v, w, p)
-  * the same split into "wind-holdout" and "cross-robot" groups
-
-Example:
-  python evaluate_waterlily20_baselines.py \
-      --run-dir .../runs/final_baselines/linearno --arm linearno \
-      --manifest .../waterlily20_grid24x24x48_n27648_manifest.json \
-      --normalizer .../normalizer.json --device cuda
-"""
-
+"""Construct the released baseline models and evaluate one-step predictions."""
 from __future__ import annotations
 
 import argparse
@@ -32,8 +13,7 @@ import numpy as np
 import torch
 
 ROOT = Path(__file__).resolve().parents[1]
-DYNASOLVER_PKG = Path(__file__).resolve().parents[2] / "dynasolver"
-for p in (ROOT / "src", DYNASOLVER_PKG):
+for p in (ROOT / "src", ROOT.parent):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
@@ -41,26 +21,6 @@ from multibaseline.normalization import StateNormalizer  # noqa: E402
 from multibaseline.persistent_graph_dataset import PersistentGraphDataset  # noqa: E402
 
 CHANNELS = ("u", "v", "w", "p")
-
-
-def load_state_tolerant(model, state: dict, *, tag: str = "") -> None:
-    """Load a checkpoint, tolerating a parameter added after it was written.
-
-    The DeepONet output-scale fix (2026-09-20) added ``delta_scale``; old
-    checkpoints predate it.  A strict load would refuse them, which would make
-    the before/after ablation impossible, so fall back to a non-strict load and
-    say exactly which keys differ.
-    """
-    try:
-        model.load_state_dict(state)
-        return
-    except RuntimeError as exc:
-        result = model.load_state_dict(state, strict=False)
-        print(
-            f"[load]{tag} non-strict load: missing={list(result.missing_keys)} "
-            f"unexpected={list(result.unexpected_keys)} ({exc.__class__.__name__})",
-            flush=True,
-        )
 
 
 def load_module(filename: str):
@@ -105,7 +65,7 @@ def build(
     manifest: Path,
     device: torch.device,
     neighbors: int,
-    checkpoint: str = "checkpoint_best.pt",
+    checkpoint: str = "checkpoint_best_rollout.pt",
     bsms_hierarchy: Path | None = None,
     deeponet_output_norm: bool = False,
 ):
@@ -113,9 +73,6 @@ def build(
     if kind == "persistence":
         call = lambda m, s: s["previous_state"].to(device)  # noqa: E731
         return None, call, {"persistence": True}
-    if kind == "zero":
-        call = lambda m, s: torch.zeros_like(s["target_state"])  # noqa: E731
-        return None, call, {"zero_field": True}
     mod = load_module(filename)
     if kind == "lno_mspt":
         model, run_sample = mod.build_model(arm), mod.run_sample
@@ -125,7 +82,7 @@ def build(
         # ``bsms`` needs the same hierarchy file the trainer used (the second
         # argument is ignored by deeponet / gk_transformer).
         model = mod.build_model(
-            arm, bsms_hierarchy, deeponet_output_norm=deeponet_output_norm
+            arm, bsms_hierarchy, manifest=manifest, deeponet_output_norm=deeponet_output_norm
         )
         call = lambda m, s: mod.run_sample(m, s, device)  # noqa: E731
         meta = {}
@@ -138,9 +95,9 @@ def build(
             graph_history = max(
                 int(
                     json.loads(manifest_path.read_text(encoding="utf-8")).get(
-                        "history_frames", 1
+                        "history_frames", graph_history
                     )
-                    or 1
+                    or graph_history
                 ),
                 1,
             )
@@ -154,13 +111,13 @@ def build(
         call = lambda m, s: mod.run_sample(m, s, device)  # noqa: E731
         meta = {}
     elif kind == "query":
-        # Query family: feature width changed on 2026-09-19 (9 -> 16 channels),
-        # so pick the width that matches this checkpoint instead of guessing.
+        # Check the current and legacy feature widths (16 and 9 channels)
+        # against the complete state dict before selecting an adapter.
         # Always unpickle onto CPU: some ckpts store CUDA tensors and
         # map_location=cuda fails when the loader process has not yet
         # initialised the CUDA context (or when CUDA_VISIBLE_DEVICES
         # differs from the save device). Model is moved with .to(device) below.
-        ckpt = torch.load(run_dir / checkpoint, map_location="cpu", weights_only=False)
+        ckpt = torch.load(run_dir / checkpoint, map_location="cpu", weights_only=True)
         state = dict(ckpt["model"])
         # neuralop FNO.state_dict() injects a non-tensor "_metadata" key that
         # nn.Module.load_state_dict rejects; weights_only conversions drop it,
@@ -205,10 +162,10 @@ def build(
         meta["checkpoint_file"] = None
         meta["untrained"] = True
         return model.to(device).eval(), call, meta
-    ckpt = torch.load(run_dir / checkpoint, map_location="cpu", weights_only=False)
+    ckpt = torch.load(run_dir / checkpoint, map_location="cpu", weights_only=True)
     state = dict(ckpt["model"])
     state.pop("_metadata", None)
-    load_state_tolerant(model, state, tag=f" {arm} {checkpoint}")
+    model.load_state_dict(state, strict=True)
     model.to(device).eval()
     meta["checkpoint_epoch"] = int(ckpt.get("epoch", -1))
     meta["checkpoint_file"] = checkpoint
@@ -216,7 +173,7 @@ def build(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--run-dir", type=Path, default=None)
     ap.add_argument("--arm", required=True, choices=sorted(ARMS))
     ap.add_argument("--manifest", type=Path, required=True)
@@ -225,17 +182,18 @@ def main() -> int:
     ap.add_argument("--neighbors", type=int, default=16)
     ap.add_argument(
         "--checkpoint",
-        default="checkpoint_best.pt",
+        default="checkpoint_best_rollout.pt",
         help=(
             "checkpoint file inside --run-dir; use checkpoint_best_rollout.pt for "
-            "the rollout-best weights (default: checkpoint_best.pt)"
+            "the rollout-best weights (default: checkpoint_best_rollout.pt)"
         ),
     )
+    ap.add_argument("--split", choices=("train", "validation", "test"), default="test")
     ap.add_argument("--max-samples", type=int, default=None)
     ap.add_argument(
         "--bsms-hierarchy",
         type=Path,
-        default=ROOT / "metadata/graphs/waterlily18_grid18_n11664_bsms_k12_d2.npz",
+        default=None,
         help="hierarchy file for the bsms arm (must match the one used in training)",
     )
     ap.add_argument(
@@ -248,39 +206,40 @@ def main() -> int:
         "--rollout-max-trajs",
         type=int,
         default=8,
-        help="0 = every test trajectory (132)",
+        help="0 = every trajectory in the split",
     )
     ap.add_argument("--out", type=Path, default=None)
     args = ap.parse_args()
 
     device = torch.device(args.device)
-    if args.arm not in ("persistence", "zero") and args.run_dir is None:
+    if args.arm != "persistence" and args.run_dir is None:
         raise SystemExit("--run-dir is required for trained arms")
     payload = json.loads(args.manifest.read_text(encoding="utf-8"))
-    meta = payload["dataset_metadata"]
-    test_winds = set(meta["winds_test"])
-    test_robots = set(meta["robots_test"])
     rec_by_id = {t["trajectory_id"]: t for t in payload["trajectories"]}
+    train_robots = {t["robot"] for t in rec_by_id.values() if t["split"] == "train"}
+    train_conditions = {(t["robot"], t["case_id"]) for t in rec_by_id.values() if t["split"] == "train"}
 
     normalizer = StateNormalizer.from_json(args.normalizer)
-    # Multi-frame arms (qianrui's GNS takes 5 frames) must be fed the same
+    # Multi-frame arms such as GNS must be fed the same
     # warmup window at eval time as during training, otherwise the model tiles a
     # single frame into a frozen history and every metric silently changes.
-    history_frames = 1
+    history_frames = 5 if args.arm == "gns" else 1
     if args.run_dir is not None:
         run_manifest_path = Path(args.run_dir) / "run_manifest.json"
         if run_manifest_path.is_file():
             history_frames = max(
-                int(json.loads(run_manifest_path.read_text(encoding="utf-8")).get("history_frames", 1) or 1),
+                int(json.loads(run_manifest_path.read_text(encoding="utf-8")).get("history_frames", history_frames) or history_frames),
                 1,
             )
     ds = PersistentGraphDataset(
         args.manifest,
-        "test",
+        args.split,
         normalizer,
         drop_boundary=True,
         state_history=history_frames,
     )
+    if not len(ds):
+        raise SystemExit(f"No transitions in split={args.split!r}")
     model, run_sample, model_meta = build(
         args.arm,
         args.run_dir,
@@ -313,34 +272,22 @@ def main() -> int:
     with torch.no_grad():
         for i in order:
             sample = ds[i]
-            if args.arm in ("persistence", "zero"):
-                # Fast path: no model, no torch copies.
-                base = (
-                    sample["previous_state"]
-                    if args.arm == "persistence"
-                    else torch.zeros_like(sample["target_state"])
-                )
-                err2 = (base - sample["target_state"]).pow(2)
-                target = sample["target_state"]
-                mask = sample["target_mask"]
-                weight = sample["weight"]
-                surf = sample["surface_mask"]
-            else:
-                pred = run_sample(model, sample)
-                if isinstance(pred, tuple):
-                    pred = pred[0]
-                pred = pred[0] if pred.ndim == 3 else pred
-                target = sample["target_state"].to(device)
-                mask = sample["target_mask"].to(device)
-                weight = sample["weight"].to(device)
-                surf = sample["surface_mask"].to(device)
-                err2 = (pred - target).pow(2)
+            pred = run_sample(model, sample)
+            if isinstance(pred, tuple):
+                pred = pred[0]
+            pred = pred[0] if pred.ndim == 3 else pred
+            target = sample["target_state"].to(device)
+            mask = sample["target_mask"].to(device)
+            weight = sample["weight"].to(device)
+            surf = sample["surface_mask"].to(device)
+            err2 = (pred - target).pow(2)
             traj = rec_by_id[sample["trajectory_id"]]
-            group = (
-                "cross_robot"
-                if traj["robot"] in test_robots
-                else ("wind_holdout" if traj["case_id"] in test_winds else "other_test")
-            )
+            if traj["robot"] not in train_robots:
+                group = "cross_robot"
+            elif (traj["robot"], traj["case_id"]) not in train_conditions:
+                group = "wind_holdout"
+            else:
+                group = "seen_condition"
             for scope, sel in (("all", mask), ("volume", mask & ~surf), ("surface", mask & surf)):
                 w = (weight * sel.to(weight.dtype))
                 denom = float(w.sum())
@@ -373,7 +320,9 @@ def main() -> int:
 
     out = {
         "arm": args.arm,
-        "run_dir": str(args.run_dir),
+        "run_dir": str(args.run_dir) if args.run_dir else None,
+        "split": args.split,
+        "metric_space": "zscore",
         "manifest": str(args.manifest),
         "device": str(device),
         "drop_boundary": True,
@@ -381,26 +330,26 @@ def main() -> int:
         "checkpoint": model_meta,
         "metrics": result,
     }
-    if args.rollout_steps and args.arm not in ("persistence", "zero"):
-        from multibaseline.rollout import resolve_history_frames, rollout_relative_l2
+    if args.rollout_steps:
+        from baselines.scripts.eval_rollout import rollout_vp_baseline
 
-        if resolve_history_frames(model, ds) != history_frames:
-            raise SystemExit(
-                f"history mismatch: dataset/run manifest says {history_frames}, "
-                f"model expects {resolve_history_frames(model, ds)}"
-            )
-        rollout = rollout_relative_l2(
-            model,
-            ds,
-            # ``build`` hands back a 2-arg callable (model, sample); the rollout
-            # helper wants the (model, sample, device) convention.
-            lambda m, s, _device: run_sample(m, s),
-            device,
-            max_trajs=(args.rollout_max_trajs or None),
-            horizon=args.rollout_steps,
+        rollout = rollout_vp_baseline(
+            model, ds, run_sample, device, normalizer=normalizer,
+            max_trajs=args.rollout_max_trajs, horizon=args.rollout_steps,
         )
-        out["rollout"] = rollout
-    dest = args.out or ((args.run_dir or Path(".")) / "eval_test.json")
+        rows = rollout["per_traj"]
+        out["rollout"] = {
+            "metric_space": "nondim",
+            "protocol": "reported",
+            "n_trajs": len(rows),
+            "mean_rel_l2": float(np.mean([
+                (row["relative_l2_velocity_mean"] + row["relative_l2_pressure_mean"]) / 2
+                for row in rows
+            ])),
+            "trajectories": rows,
+        }
+    dest = args.out or ((args.run_dir or Path(".")) / f"eval_{args.split}.json")
+    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(out, indent=2))
     return 0

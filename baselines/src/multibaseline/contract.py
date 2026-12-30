@@ -37,6 +37,17 @@ class Trajectory:
     speed_m_per_s: float | None = None
 
 
+def resolve_hdf5_path(manifest: str | Path, value: str | Path) -> Path:
+    """Resolve relative paths next to the manifest, even when the CWD has a namesake."""
+    path = Path(value)
+    base = Path(manifest).resolve().parent
+    if not path.is_absolute():
+        return base / path
+    if not path.is_file() and "datasets" in path.parts:
+        return base.joinpath(*path.parts[path.parts.index("datasets"):])
+    return path
+
+
 def load_manifest(path: str | Path) -> dict:
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     if payload.get("schema_version") != 1:
@@ -44,6 +55,8 @@ def load_manifest(path: str | Path) -> dict:
     trajectories = payload.get("trajectories")
     if not isinstance(trajectories, list) or not trajectories:
         raise ValueError("manifest has no trajectories")
+    for row in trajectories:
+        row["hdf5_path"] = str(resolve_hdf5_path(path, row["hdf5_path"]))
     return payload
 
 
@@ -60,7 +73,7 @@ def inspect_trajectory(entry: dict, *, validate_values: bool = True) -> Trajecto
                 raise ValueError(f"{path}:{name} rank={handle[name].ndim}, expected {rank}")
         state = handle["state_raw"]
         frames, points, state_dim = map(int, state.shape)
-        expected_points = int(entry.get("points", 3200))
+        expected_points = int(entry.get("points", points))
         expected_frames = int(entry.get("frames", frames))
         if frames != expected_frames or points != expected_points or state_dim != 4:
             raise ValueError(
@@ -101,9 +114,9 @@ def inspect_manifest(path: str | Path, *, validate_values: bool = True) -> list[
     payload = load_manifest(path)
     trajectories = [inspect_trajectory(entry, validate_values=validate_values) for entry in payload["trajectories"]]
     splits = {item.split for item in trajectories}
-    if splits != {"train", "validation", "test"}:
+    if splits not in ({"train", "validation"}, {"train", "validation", "test"}):
         raise ValueError(f"unexpected splits: {sorted(splits)}")
-    expected_counts = payload.get("split_counts", {"train": 10, "validation": 2, "test": 4})
+    expected_counts = payload.get("split_counts", {})
     for split, expected in expected_counts.items():
         actual = len([item for item in trajectories if item.split == split])
         if actual != int(expected):
@@ -112,7 +125,7 @@ def inspect_manifest(path: str | Path, *, validate_values: bool = True) -> list[
 
 
 def ordered_point_indices(trajectory: Trajectory, subset_seed: int = 20260803) -> np.ndarray:
-    """Match qianrui's stable full-bank subset permutation exactly."""
+    """Match the reference full-bank subset permutation exactly."""
     material = f"{int(subset_seed)}:{trajectory.point_bank_id}:{trajectory.points}".encode("utf-8")
     stable_seed = int.from_bytes(hashlib.sha256(material).digest()[:8], "little")
     return np.random.default_rng(stable_seed).permutation(trajectory.points)

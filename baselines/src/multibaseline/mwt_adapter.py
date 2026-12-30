@@ -1,29 +1,4 @@
-"""Official RealPDEBench ``MWT3d`` (multiwavelet transformer) on our lattice.
-
-Upstream: ``vendor/realpdebench`` -- the same checkout that supplies our DeepONet
-and U-Net -- reached through ``official_backends.build_official_mwt3d``.  The
-multiwavelet operator is a genuinely different family from the Fourier /
-attention / graph arms already in the table (wavelet decomposition + per-level
-transforms), which is why it is worth a row.
-
-Layout, taken from the vendor's own loader: tensors are ``[T, H, W, C]`` with
-channels last, and ``MWT3d(shape_in=input.shape, shape_out=target.shape)``.  Its
-multiwavelet block splits the first two axes by even/odd strides for
-``floor(log2(Nx))`` levels, so **both axes must be powers of two**.
-
-Adaptation, and the only adaptation:
-
-* our flat ``[B, N, C]`` bank is reshaped to ``[B, X, Y, Z, C]`` and read as
-  ``(T, H, W) = (Z, X, Y)`` -- the wavelet runs on the horizontal ``(X, Y)``
-  slab and ``Z`` is the untouched third axis (the vendor requires
-  ``alpha <= T/2``; with ``T = 36`` and ``alpha = 5`` that holds);
-* ``X`` and ``Y`` (18) are zero-padded to 32 so the decomposition is exact, and
-  cropped back afterwards, so the loss stays on the 11664 real lattice points;
-* the flatten order is asserted once (``multibaseline.lattice``).
-
-Output is the **absolute** next field, matching that of the other grid arms;
-``residual=True`` is the documented ablation.
-"""
+"""RealPDEBench MWT3d with padding and cropping for RoboCFD-4D."""
 
 from __future__ import annotations
 
@@ -46,7 +21,7 @@ def _next_pow2(value: int) -> int:
 DEFAULT_HYPERPARAMS = dict(k=3, alpha=5, c=4, nCZ=4, L=0, base="legendre")
 
 
-class WaterLilyMWT(nn.Module):
+class RoboCFDMWT(nn.Module):
     """``[previous_state(4), static_fx(11), node_type(1)]`` -> next state (4)."""
 
     name = "mwt"
@@ -111,7 +86,7 @@ class WaterLilyMWT(nn.Module):
     ) -> torch.Tensor:
         """``features`` [B,N,C] or [N,C]; ``query_xyz`` is unused (see module doc)."""
         if features is None:
-            raise ValueError("WaterLilyMWT needs the query-family feature vector")
+            raise ValueError("RoboCFDMWT needs the query-family feature vector")
         squeeze = features.ndim == 2
         fx = features.unsqueeze(0) if squeeze else features
         batch, points, channels = fx.shape
@@ -153,8 +128,8 @@ class WaterLilyMWT(nn.Module):
         return result[0] if squeeze else result
 
 
-def build_official_mwt_waterlily(**overrides) -> nn.Module:
-    """Vendor MWT3d sized for our 18x18x36 lattice (absolute output by default)."""
+def build_official_mwt_adapter(**overrides) -> nn.Module:
+    """Vendor MWT3d sized for our 52x18x34 lattice (absolute output by default)."""
     kwargs = {
         "grid": DEFAULT_GRID,
         "input_channels": 16,
@@ -163,4 +138,4 @@ def build_official_mwt_waterlily(**overrides) -> nn.Module:
         "residual": False,
     }
     kwargs.update(overrides)
-    return WaterLilyMWT(**kwargs)
+    return RoboCFDMWT(**kwargs)

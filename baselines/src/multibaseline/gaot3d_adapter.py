@@ -1,11 +1,4 @@
-"""WaterLily-ready official GAOT-3D builder and PyG packaging.
-
-The official DrivAerNet GAOT-3D recipe uses a 64x64x32 latent token grid,
-which is not practical for the 8192-point WaterLily transition task.  The
-backbone structure and every vendor module are unchanged; only the
-workspace-level configuration (latent grid, neighbor strategy, feature
-attribute) is reduced/adapted and recorded in the run manifest.
-"""
+"""GAOT-3D model construction and graph inputs for RoboCFD-4D."""
 
 from __future__ import annotations
 
@@ -40,7 +33,7 @@ def _load_vendor():
     return model_module, magno_types, attn_types
 
 
-def build_waterlily_gaot3d(
+def build_robocfd_gaot3d(
     *,
     input_channels: int = 9,
     output_channels: int = 4,
@@ -48,7 +41,7 @@ def build_waterlily_gaot3d(
     k_neighbors: int = 16,
     radius: float = 0.08,
 ) -> Any:
-    """Construct the official GAOT-3D backbone with WaterLily-scale config."""
+    """Construct the official GAOT-3D backbone with RoboCFD-scale config."""
     model_module, magno_types, attn_types = _load_vendor()
     config = OmegaConf.load(str(OFFICIAL_CONFIG))
     model_cfg = config.model
@@ -61,7 +54,7 @@ def build_waterlily_gaot3d(
             OmegaConf.structured(attn_types.TransformerConfig()), args.transformer
         )
     )
-    # WaterLily/workspace overrides (recorded in the manifest; vendor modules
+    # RoboCFD/workspace overrides (recorded in the manifest; vendor modules
     # are unchanged).
     magno_config.precompute_edges = False
     magno_config.encoder_feature_attr = ["c"]

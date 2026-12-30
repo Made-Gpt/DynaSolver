@@ -4,6 +4,7 @@ import argparse
 import copy
 import csv
 import json
+import os
 import random
 import sys
 import time
@@ -44,7 +45,6 @@ from dynamic_cfd.training import (
     relative_l2_breakdown,
     supervision_loss,
     weighted_masked_mse,
-    weighted_relative_l2,
 )
 from models.TemporalTransolver import Model, _geopt_loadable_keys, load_geopt_backbone
 from dynasolver.checkpoint import load_trajectory_arrays
@@ -90,6 +90,8 @@ _RESUME_TRAIN_KEYS = (
     "validation_rollout_steps",
     "unroll_steps",
     "sample_stride",
+    "keep_partial_clip",
+    "replay_prob_schedule",
     "ss_prob",
     "detach_unroll",
 )
@@ -100,7 +102,7 @@ _VALID_SELECTION_METRICS = frozenset(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train Temporal Transolver on 16-wind CFD windows")
+    parser = argparse.ArgumentParser(description="Train DynaSolver on a RoboCFD-4D split")
     parser.add_argument("--config", type=Path, required=True, help="temporal_*.yaml")
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--output-dir", type=Path)
@@ -109,6 +111,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--batch-size", type=int)
+    parser.add_argument("--num-workers", type=int, help="Data loader workers. Use 0 for a single process.")
     parser.add_argument("--lr", type=float)
     parser.add_argument("--disable-long-memory", action="store_true")
     parser.add_argument("--disable-short-window", action="store_true")
@@ -153,7 +156,14 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         help="frozen normalizer JSON (overrides paths.normalizer; skips fit_from_manifest)",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.epochs is not None and args.epochs < 1:
+        parser.error("--epochs must be positive")
+    if args.batch_size is not None and args.batch_size < 1:
+        parser.error("--batch-size must be positive")
+    if args.lr is not None and (not np.isfinite(args.lr) or args.lr <= 0):
+        parser.error("--lr must be positive and finite")
+    return args
 
 
 def load_finetune_checkpoint_weights(model: Model, checkpoint_path: Path) -> dict[str, Any]:
@@ -161,7 +171,7 @@ def load_finetune_checkpoint_weights(model: Model, checkpoint_path: Path) -> dic
     checkpoint_path = Path(checkpoint_path).resolve()
     if not checkpoint_path.is_file():
         raise FileNotFoundError(f"init_checkpoint not found: {checkpoint_path}")
-    payload = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    payload = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     if not isinstance(payload, dict) or "model" not in payload:
         raise RuntimeError(
             f"init_checkpoint must be a training checkpoint with a 'model' key: {checkpoint_path}"
@@ -348,6 +358,11 @@ def load_config(path: Path) -> dict:
     payload = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("config must be a mapping")
+    data_root = os.environ.get("DATA_DIR", "./data")
+    paths = payload.get("paths", {})
+    for key, value in paths.items():
+        if isinstance(value, str):
+            paths[key] = value.replace("${DATA_DIR}", data_root)
     return payload
 
 
@@ -359,10 +374,21 @@ def seed_everything(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
+def _json_ready(value: object) -> object:
+    """Use JSON null for unavailable timing and validation statistics."""
+    if isinstance(value, dict):
+        return {key: _json_ready(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_ready(item) for item in value]
+    if isinstance(value, float) and not np.isfinite(value):
+        return None
+    return value
+
+
 def write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    temporary.write_text(json.dumps(_json_ready(payload), indent=2, allow_nan=False) + "\n", encoding="utf-8")
     temporary.replace(path)
 
 
@@ -482,6 +508,8 @@ def build_experiment_snapshot(
             "hist_noise_std": float(train_cfg.get("hist_noise_std", 0.0)),
             "unroll_steps": int(train_cfg.get("unroll_steps", 1)),
             "sample_stride": int(train_cfg.get("sample_stride", 1)),
+            "keep_partial_clip": bool(train_cfg.get("keep_partial_clip", False)),
+            "replay_prob_schedule": train_cfg.get("replay_prob_schedule"),
             "ss_prob": float(train_cfg.get("ss_prob", 0.0)),
             "detach_unroll": bool(train_cfg.get("detach_unroll", True)),
             "validation_rollout_steps": int(train_cfg.get("validation_rollout_steps", 0)),
@@ -502,9 +530,11 @@ def build_experiment_snapshot(
 
 
 def capture_rng_state() -> dict[str, Any]:
+    # Keep the NumPy keys as plain integers for torch.load(weights_only=True).
+    algorithm, keys, position, has_gauss, cached = np.random.get_state()
     state: dict[str, Any] = {
         "python": random.getstate(),
-        "numpy": np.random.get_state(),
+        "numpy": (algorithm, keys.tolist(), position, has_gauss, cached),
         "torch": torch.get_rng_state(),
     }
     if torch.cuda.is_available():
@@ -531,7 +561,8 @@ def restore_rng_state(state: dict[str, Any] | None) -> None:
     if "python" in state:
         random.setstate(state["python"])
     if "numpy" in state:
-        np.random.set_state(state["numpy"])
+        name, keys, position, has_gauss, cached = state["numpy"]
+        np.random.set_state((name, np.asarray(keys, dtype=np.uint32), position, has_gauss, cached))
     if "torch" in state:
         torch.set_rng_state(_as_rng_byte_tensor(state["torch"]))
     if "cuda" in state and torch.cuda.is_available():
@@ -706,7 +737,7 @@ def load_training_resume(
     experiment: dict[str, Any] | None = None,
     allow_partial: bool = False,
 ) -> tuple[DynamicStateNormalizer, list[dict], float, int, int]:
-    payload = torch.load(checkpoint_path, map_location=device, weights_only=False)
+    payload = torch.load(checkpoint_path, map_location=device, weights_only=True)
     if not isinstance(payload, dict) or "model" not in payload:
         raise ValueError(f"invalid resume checkpoint: {checkpoint_path}")
     validate_resume_compatibility(
@@ -1245,7 +1276,7 @@ def run_epoch(
     ``parallel_causal_tf``: one forward over a fixed W-clip producing all-position
     residuals; optional ``position_loss_weights`` (default uniform).
 
-    ``train_loss_mode``: Loss C ``balanced_rel_l2`` (node10-base: denorm then
+    ``train_loss_mode``: Loss C ``balanced_rel_l2`` (denormalize then
     ``0.5·Eu+0.5·Ep`` on full fluid mask; pass ``norm_mean``/``norm_std``).
     Z-score MSE loss is banned.
     """
@@ -1273,7 +1304,7 @@ def run_epoch(
         wt: torch.Tensor,
         surf: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        # surf ignored: Loss C is single-mask (node10 base), not L_vol+L_surf.
+        # surf ignored: Loss C is single-mask, not L_vol+L_surf.
         del surf
         return supervision_loss(
             pred,
@@ -1432,7 +1463,7 @@ def run_epoch(
                 if position_loss_weights is None:
                     lambdas = [1.0] * w
                 else:
-                    lambdas = [float(x) for x in position_loss_weights]
+                    lambdas = [float(x) for x in position_loss_weights[:w]]
                     if len(lambdas) != w:
                         raise ValueError(
                             f"position_loss_weights length {len(lambdas)} != window {w}"
@@ -2003,7 +2034,7 @@ def rollout_temporal_traj(
 ) -> dict[str, Any]:
     """AR over input timeline with growing-prefix windows (no left-pad).
 
-    Step metric is Loss C (node10-base): denorm then ``0.5·Eu+0.5·Ep`` on the
+    Step metric is Loss C: denorm then ``0.5·Eu+0.5·Ep`` on the
     full fluid mask (NOT vol+surf sum). Channel Rel-L2 in denorm nondim space.
     """
     model.eval()
@@ -2105,9 +2136,6 @@ def rollout_temporal_traj(
         mask = valid[target_t] & fluid[target_t]
         weight = torch.where(mask, base_weight, torch.zeros_like(base_weight))
         target = gt[target_t]
-        surf_t = None
-        if surf_all is not None:
-            surf_t = surf_all[target_t].unsqueeze(0)
         mse_list.append(
             float(
                 weighted_masked_mse(
@@ -2115,7 +2143,7 @@ def rollout_temporal_traj(
                 )
             )
         )
-        # Loss C — node10 base: single-mask 0.5*Eu+0.5*Ep (NOT L_vol+L_surf).
+        # Loss C — single-mask 0.5*Eu+0.5*Ep (NOT L_vol+L_surf).
         pred_b = pred.unsqueeze(0)
         tgt_b = target.unsqueeze(0)
         mk_b = mask.unsqueeze(0)
@@ -2239,7 +2267,7 @@ def rollout_validation_split(
 
     channel_acc /= max(len(records), 1)
     metrics = {
-        # Loss C (node10-base balanced); also log overall for tables.
+        # Loss C (balanced); also log overall for tables.
         "validation_rollout_relative_l2": float(np.mean(rel_means)),
         "validation_rollout_balanced": float(np.mean(rel_means)),
         "validation_rollout_overall": float(np.nanmean(overall_means)) if overall_means else float("nan"),
@@ -2269,15 +2297,19 @@ def main() -> None:
     paths = cfg.get("paths", {})
     model_cfg = cfg.get("model", {})
     train_cfg = cfg.get("training", {})
+    if args.num_workers is not None:
+        if args.num_workers < 0:
+            raise ValueError("--num-workers must be nonnegative")
+        train_cfg["num_workers"] = args.num_workers
 
-    manifest = Path(args.manifest or paths["manifest"]).resolve()
+    manifest = Path(args.manifest or paths["manifest"]).expanduser().resolve()
+    seed = int(args.seed if args.seed is not None else train_cfg.get("seeds", [17])[0])
     output_dir = Path(
         args.output_dir
         or Path(paths.get("runs_root", "./runs/dynasolver"))
-        / f"seed_{args.seed or train_cfg.get('seeds', [17])[0]}"
+        / f"seed_{seed}"
     ).resolve()
-    seed = int(args.seed or train_cfg.get("seeds", [17])[0])
-    raw_points = args.points if args.points is not None else train_cfg.get("points", 70000)
+    raw_points = args.points if args.points is not None else train_cfg.get("points", 31824)
     use_native_points = bool(train_cfg.get("use_native_points", False))
     if use_native_points or raw_points in (None, 0, "native", "all"):
         # Full native N per trajectory (needed for v5 train@52 / eval@75).
@@ -2371,6 +2403,9 @@ def main() -> None:
         pushforward_last_only = False
         trainable_chunk = None
     sample_stride = int(train_cfg.get("sample_stride", 1))
+    keep_partial_clip = bool(train_cfg.get("keep_partial_clip", False))
+    if keep_partial_clip and (not parallel_causal_tf or sample_stride != parallel_window_frames):
+        raise ValueError("keep_partial_clip requires non-overlapping parallel clips")
     if sample_stride < 1:
         raise ValueError("sample_stride must be >= 1")
     if not parallel_causal_tf:
@@ -2455,7 +2490,7 @@ def main() -> None:
     if train_loss_mode in ("mse", "zscore", "z_score", "z-score"):
         raise ValueError(
             f"z-score/MSE train_loss_mode={train_loss_mode!r} is banned; "
-            "use train_loss_mode=balanced_rel_l2 (node10-base Loss C)"
+            "use train_loss_mode=balanced_rel_l2 (balanced relative L2)"
         )
     raw_ch_w = train_cfg.get("channel_loss_weights")
     channel_loss_weights: list[float] | None
@@ -2472,7 +2507,7 @@ def main() -> None:
     rel_vp_beta = float(train_cfg.get("rel_vp_beta", 1.0))
     if train_loss_mode not in LOSS_C_MODES:
         raise ValueError(
-            f"train_loss_mode must be Loss C (balanced_rel_l2); z-score/mse banned; got {train_loss_mode!r}"
+            f"Expected balanced_rel_l2 for DynaSolver training, got {train_loss_mode!r}"
         )
     if channel_loss_weights is not None:
         raise ValueError("channel_loss_weights is invalid with Loss C")
@@ -2495,6 +2530,8 @@ def main() -> None:
     if replay_prob_schedule and not clip_replay:
         raise ValueError("replay_prob_schedule requires clip_replay=true")
     if clip_replay_horizon is not None:
+        if keep_partial_clip and clip_replay_horizon != parallel_window_frames:
+            raise ValueError("keep_partial_clip requires clip_replay_horizon to equal the window")
         if not clip_replay:
             raise ValueError("clip_replay_horizon requires clip_replay=true")
         if clip_replay_horizon < parallel_window_frames:
@@ -2546,6 +2583,8 @@ def main() -> None:
     if validation_rollout_every < 1:
         raise ValueError("validation_rollout_every must be >= 1")
     selection_split = str(train_cfg.get("selection_split", "validation"))
+    if selection_split == "test":
+        raise ValueError("The test split cannot be used to select a checkpoint")
     if selection_split not in SPLITS:
         raise ValueError(
             f"selection_split must be one of {SPLITS}, got {selection_split!r}"
@@ -2564,6 +2603,8 @@ def main() -> None:
             "selection_metric=validation_rollout_relative_l2 requires "
             "validation_rollout_steps > 0"
         )
+    if selection_metric_name == "validation_rollout_relative_l2" and validation_rollout_every != 1:
+        raise ValueError("Rollout-based checkpoint selection requires validation_rollout_every=1")
     if early_stop_min_epoch < 0:
         raise ValueError("early_stop_min_epoch must be >= 0")
     if early_stop_min_epoch > epochs:
@@ -2750,7 +2791,7 @@ def main() -> None:
     normalizer: DynamicStateNormalizer
 
     if resume_path is not None:
-        resume_probe = torch.load(resume_path, map_location="cpu", weights_only=False)
+        resume_probe = torch.load(resume_path, map_location="cpu", weights_only=True)
         has_optimizer = isinstance(resume_probe, dict) and resume_probe.get("optimizer") is not None
         normalizer, history, best, best_epoch, start_epoch = load_training_resume(
             resume_path,
@@ -2858,6 +2899,7 @@ def main() -> None:
             sample_stride=sample_stride if split == "train" else 1,
             frame_cache_max_bytes=frame_cache_max_bytes,
             fixed_window_frames=fixed_w,
+            keep_partial_clip=keep_partial_clip and split == "train",
             # Dataset always returns full causal windows; start_singleton is
             # applied inside run_epoch (PF slice after L_clean).
             start_singleton=False,
@@ -2931,6 +2973,7 @@ def main() -> None:
             "hist_noise_std": hist_noise_std,
             "unroll_steps": unroll_steps,
             "sample_stride": sample_stride,
+            "keep_partial_clip": keep_partial_clip,
             "closed_loop_start_epoch": closed_loop_start_epoch,
             "pushforward_k_schedule": [
                 {"until_epoch": until, "k_max": k} for until, k in pushforward_k_schedule
@@ -2992,6 +3035,7 @@ def main() -> None:
                 "hist_noise_std": hist_noise_std,
                 "unroll_steps": unroll_steps,
                 "sample_stride": sample_stride,
+                "keep_partial_clip": keep_partial_clip,
                 "pushforward_k_schedule": [
                     {"until_epoch": until, "k_max": k} for until, k in pushforward_k_schedule
                 ],
@@ -3026,8 +3070,6 @@ def main() -> None:
                 ),
                 "validation_rollout_steps": validation_rollout_steps,
                 "validation_rollout_every": validation_rollout_every,
-                "selection_metric": selection_metric_name,
-                "selection_split": selection_split,
             },
             sort_keys=True,
         ),
@@ -3257,7 +3299,7 @@ def main() -> None:
             history.append(row)
             write_json(output_dir / "history.json", history)
             write_history_csv(output_dir / "epoch_history.csv", history)
-            print(json.dumps(row, sort_keys=True), flush=True)
+            print(json.dumps(_json_ready(row), sort_keys=True, allow_nan=False), flush=True)
 
             is_best = selection_value < best
             if is_best:
@@ -3337,30 +3379,33 @@ def main() -> None:
                 )
                 break
 
-    checkpoint = torch.load(output_dir / "checkpoint_best.pt", map_location=device, weights_only=False)
-    model.load_state_dict(checkpoint["model"])
-    test_metrics = run_epoch(
-        model,
-        loaders["test"],
-        device,
-        optimizer=None,
-        detach_memory=True,
-        pin_memory=pin_memory,
-        hist_noise_std=0.0,
-        unroll_steps=1,
-        ss_prob=0.0,
-        detach_unroll=True,
-        pushforward_last_only=False,
-        trainable_chunk=trainable_chunk,
-        history_frames=history_frames,
-        parallel_causal_tf=parallel_causal_tf,
-        position_loss_weights=position_loss_weights,
-        train_loss_mode=train_loss_mode,
-        channel_loss_weights=channel_loss_weights,
-        rel_vp_alpha=rel_vp_alpha,
-        rel_vp_beta=rel_vp_beta,
-        **loss_extra_kwargs,
-    )
+    # Mini is a train/validation subset of Base. Do not evaluate on validation twice.
+    test_metrics = None
+    if "test" in loaders:
+        checkpoint = torch.load(output_dir / "checkpoint_best.pt", map_location=device, weights_only=True)
+        model.load_state_dict(checkpoint["model"])
+        test_metrics = run_epoch(
+            model,
+            loaders["test"],
+            device,
+            optimizer=None,
+            detach_memory=True,
+            pin_memory=pin_memory,
+            hist_noise_std=0.0,
+            unroll_steps=1,
+            ss_prob=0.0,
+            detach_unroll=True,
+            pushforward_last_only=False,
+            trainable_chunk=trainable_chunk,
+            history_frames=history_frames,
+            parallel_causal_tf=parallel_causal_tf,
+            position_loss_weights=position_loss_weights,
+            train_loss_mode=train_loss_mode,
+            channel_loss_weights=channel_loss_weights,
+            rel_vp_alpha=rel_vp_alpha,
+            rel_vp_beta=rel_vp_beta,
+            **loss_extra_kwargs,
+        )
     summary = {
         "status": "completed",
         "best_epoch": best_epoch,
@@ -3391,14 +3436,14 @@ def main() -> None:
             ),
             "last": "checkpoint_last.pt",
         },
-        "test_loss": test_metrics["loss"],
+        "test_loss": test_metrics["loss"] if test_metrics is not None else None,
         "test_metrics": test_metrics,
         "epochs_completed": len(history),
     }
     write_json(output_dir / "summary.json", summary)
     for dataset in datasets.values():
         dataset.close()
-    print(json.dumps(summary, indent=2), flush=True)
+    print(json.dumps(_json_ready(summary), indent=2, allow_nan=False), flush=True)
 
 
 if __name__ == "__main__":

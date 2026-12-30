@@ -7,12 +7,11 @@ from collections import OrderedDict
 import torch
 
 from .losses import (
-    qianrui_weighted_relative_l2,
     relative_l2_breakdown_torch,
     weighted_relative_l2,
 )
 
-# Same reporting depths as qianrui's main experiment
+# Same reporting depths as the main experiment
 # (``ROLLOUT_REPORT_DEPTHS = (1, 4, 10, 25, 50, 100)``); depths beyond the
 # available horizon are skipped.
 # 15 is included because the baseline timeline steps 6 source frames per
@@ -119,10 +118,22 @@ def select_rollout_trajectories(dataset, indices, max_trajs: int = 0):
     return {tid: grouped[tid] for tid in keep[:max_trajs]}
 
 
+def rollout_target(sample, source: str = "benchmark"):
+    """Select the released test field or the training-time supervision targets."""
+    if source == "benchmark":
+        return sample["target_state"], sample["target_mask"]
+    if source != "selection":
+        raise ValueError(f"Unknown target source: {source}")
+    volume = sample["volume_mask"]
+    surface = sample["surface_mask"]
+    target = torch.where(volume.unsqueeze(-1), sample["volume_target"], sample["surface_target"])
+    return target, volume | surface
+
+
 def resolve_history_frames(model, dataset) -> int:
     """How many frames the model consumes as ``previous_state``.
 
-    Most arms take a single frame, but qianrui's radius-graph GNS takes
+    Most arms take a single frame, but the radius-graph GNS takes
     ``history`` frames (MGN takes 1).  The rollout has to feed back exactly the
     same structure it was trained on: feeding a single frame to a 5-frame model
     makes the model tile that one frame into a frozen history
@@ -261,16 +272,11 @@ def rollout_metrics_batched(
                     weight = target_sample["weight"].to(device).unsqueeze(0)
                     key = base + slot
                     if mean is not None and "volume_target" in target_sample:
-                        vol_tgt = target_sample["volume_target"].to(device).unsqueeze(0)
-                        vol_mask = target_sample["volume_mask"].to(device).unsqueeze(0)
-                        sur_tgt = target_sample["surface_target"].to(device).unsqueeze(0)
-                        sur_mask = target_sample["surface_mask"].to(device).unsqueeze(0)
-                        merged_mask = (vol_mask | sur_mask).to(torch.bool)
-                        merged_tgt = torch.where(vol_mask.unsqueeze(-1), vol_tgt, sur_tgt)
+                        merged_tgt, merged_mask = rollout_target(target_sample, "selection")
                         vel, pres, overall, balanced = relative_l2_breakdown_torch(
                             prediction[slot : slot + 1],
-                            merged_tgt,
-                            merged_mask,
+                            merged_tgt[None].to(device),
+                            merged_mask[None].to(device),
                             weight,
                             mean,
                             std,
@@ -405,7 +411,7 @@ def rollout_relative_l2(
                 target = sample["target_state"].to(device)
                 mask = sample["target_mask"].to(device)
                 weight = sample["weight"].to(device)
-                rel = qianrui_weighted_relative_l2(
+                rel = weighted_relative_l2(
                     prediction.unsqueeze(0),
                     target.unsqueeze(0),
                     mask.unsqueeze(0),

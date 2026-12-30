@@ -1,29 +1,4 @@
-"""Official RealPDEBench ``CNO3d`` (Convolutional Neural Operator) on our lattice.
-
-Why this arm exists: our U-Net beats every newer operator on one-step accuracy.
-CNO (Rusch et al., *Convolutional Neural Operators for robust and accurate
-learning of PDEs*, 2023) is a *recent* architecture built from convolutions with
-filtered non-linearities, encoder/decoder resolution changes and skips -- i.e.
-another U-Net-shaped, locality-respecting operator, but from the operator-learning
-literature rather than vision.  Together with UNO (ICML 2022) and P3D (ICLR 2026)
-it lets the paper argue "it is the inductive bias, not the age of U-Net".
-
-Upstream: ``vendor/realpdebench`` (the checkout that already backs our DeepONet,
-U-Net and MWT arms), ``official_backends.build_official_cno3d``, with the
-published ``configs/controlled_cylinder/cno.yaml`` hyper-parameters.  Needs **no
-new dependency** -- only torch plus the vendored sources.
-
-Layout: the vendor expects ``[B, T, H, W, C]`` and permutes internally to
-``[B, C, T, H, W]`` when ``C < T``.  Our flat bank already flattens as
-``(x, y, z, c)`` with ``x`` slowest, so it *is* ``[B, T, H, W, C]`` with
-``(T, H, W) = (x, y, z)`` -- no reshape gymnastics and **no padding** (verified:
-``[1,18,18,36,16] -> (1,18,18,36,4)``).  The only guard is that the auto-permute
-heuristic needs ``C < T``; we assert it so a future wider input cannot be
-silently mis-read.
-
-Output is the absolute next field; ``residual=True`` stays available but is not
-part of the headline table.
-"""
+"""RealPDEBench CNO3d on the native RoboCFD-4D lattice."""
 
 from __future__ import annotations
 
@@ -34,7 +9,7 @@ from .lattice import DEFAULT_GRID, assert_lattice_axis_order
 from .official_backends import build_official_cno3d
 
 
-class WaterLilyCNO(nn.Module):
+class RoboCFDCNO(nn.Module):
     """``[previous_state(4), static_fx(11), node_type(1)]`` -> next state (4)."""
 
     name = "cno"
@@ -84,7 +59,7 @@ class WaterLilyCNO(nn.Module):
     ) -> torch.Tensor:
         """``features`` [B,N,C] or [N,C]; ``query_xyz`` is unused (see module doc)."""
         if features is None:
-            raise ValueError("WaterLilyCNO needs the query-family feature vector")
+            raise ValueError("RoboCFDCNO needs the query-family feature vector")
         squeeze = features.ndim == 2
         fx = features.unsqueeze(0) if squeeze else features
         batch, points, channels = fx.shape
@@ -112,8 +87,8 @@ class WaterLilyCNO(nn.Module):
         return result[0] if squeeze else result
 
 
-def build_official_cno_waterlily(**overrides) -> nn.Module:
-    """Vendor CNO3d sized for our 18x18x36 lattice (absolute output by default)."""
+def build_official_cno_adapter(**overrides) -> nn.Module:
+    """Vendor CNO3d sized for our 52x18x34 lattice (absolute output by default)."""
     kwargs = {
         "grid": DEFAULT_GRID,
         "input_channels": 16,
@@ -122,4 +97,4 @@ def build_official_cno_waterlily(**overrides) -> nn.Module:
         "residual": False,
     }
     kwargs.update(overrides)
-    return WaterLilyCNO(**kwargs)
+    return RoboCFDCNO(**kwargs)

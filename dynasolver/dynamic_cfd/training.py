@@ -264,7 +264,7 @@ def balanced_relative_l2_loss(
     surface_mask: torch.Tensor | None = None,
     surface_weight: float = 1.0,
 ) -> torch.Tensor:
-    """Compatibility wrapper → node10-base Loss C (single-mask 0.5 Eu+0.5 Ep).
+    """Compatibility wrapper → balanced relative L2 (single-mask 0.5 Eu+0.5 Ep).
 
     ``surface_mask`` / ``surface_weight`` / separate eps_u/eps_p are IGNORED.
     Kept only so old call sites do not silently use vol+surf sum.

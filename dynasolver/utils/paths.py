@@ -1,7 +1,7 @@
 """Environment-driven path defaults.
 
 No cluster hosts or personal home directories are hard-coded. Set
-``DYNASOLVER_DATA`` (and optionally ``GEOPT_CHECKPOINT``) before training.
+``DATA_DIR`` (and optionally ``GEOPT_CHECKPOINT``) before training.
 """
 
 from __future__ import annotations
@@ -12,8 +12,10 @@ from pathlib import Path
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_data_env = os.environ.get("DYNASOLVER_DATA") or os.environ.get(
-    "DYNAMIC_TRANSOLVER_DATA"
+_data_env = (
+    os.environ.get("DATA_DIR")
+    or os.environ.get("DYNASOLVER_DATA")
+    or os.environ.get("DYNAMIC_TRANSOLVER_DATA")
 )
 if _data_env:
     DATA_ROOT = Path(_data_env).expanduser().resolve()

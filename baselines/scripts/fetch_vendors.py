@@ -9,12 +9,14 @@ Example:
   python baselines/scripts/fetch_vendors.py
   python baselines/scripts/fetch_vendors.py --only neuraloperator p3d gnot
 """
+
 from __future__ import annotations
 
 import argparse
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 BASELINES_ROOT = Path(__file__).resolve().parents[1]
@@ -23,11 +25,8 @@ LOCK_PATH = BASELINES_ROOT / "metadata" / "source_lock.json"
 ROBOCFD4D_REQUIRED = frozenset(
     {
         "ab-upt",
-        "bsms-gnn",
-        "cno",
         "dpot",
         "eagle_mesh_transformer",
-        "galerkin-transformer",
         "gaot-3d",
         "gnot",
         "linearno",
@@ -45,22 +44,59 @@ def _run(cmd: list[str], cwd: Path | None = None) -> None:
     subprocess.run(cmd, cwd=cwd, check=True)
 
 
+def _verify_checkout(target: Path, entry: dict) -> None:
+    if not (target / ".git").exists():
+        raise RuntimeError(
+            f"{target} is not a Git checkout. Move it aside before fetching."
+        )
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=target, text=True
+    ).strip()
+    if head != entry["commit"]:
+        raise RuntimeError(
+            f"{target} is at {head}, expected {entry['commit']}. Move it aside before fetching."
+        )
+    if entry.get("submodule_commit"):
+        status = subprocess.check_output(
+            ["git", "submodule", "status"], cwd=target, text=True
+        )
+        if not status.startswith(" " + entry["submodule_commit"] + " "):
+            raise RuntimeError(f"Missing or unexpected submodule revision in {target}")
+    if entry.get("patch"):
+        patch = BASELINES_ROOT / entry["patch"]
+        check = subprocess.run(
+            ["git", "apply", "--reverse", "--check", str(patch)], cwd=target
+        )
+        if check.returncode:
+            raise RuntimeError(
+                f"{target} needs {patch.name}. Move it aside and run the fetcher again."
+            )
+
+
 def fetch_repo(entry: dict, *, dry_run: bool = False) -> None:
-    name = entry["name"]
-    url = entry["url"]
-    commit = entry["commit"]
+    name, url, commit = entry["name"], entry["url"], entry["commit"]
     target = BASELINES_ROOT / entry["path"]
-    if target.exists() and any(target.iterdir()):
-        print(f"[skip] {name} already exists at {target}")
-        return
     if dry_run:
-        print(f"[dry-run] would clone {url} @ {commit} -> {target}")
+        print(f"[dry-run] {url} @ {commit} -> {target}")
+        return
+    if target.exists() and any(target.iterdir()):
+        _verify_checkout(target, entry)
+        print(f"[ok] {name} @ {commit[:12]}")
         return
     target.parent.mkdir(parents=True, exist_ok=True)
-    _run(["git", "clone", "--no-checkout", url, str(target)])
-    _run(["git", "checkout", commit], cwd=target)
-    if entry.get("submodule_commit"):
-        _run(["git", "submodule", "update", "--init", "--recursive"], cwd=target)
+    # Only expose a vendor directory after checkout, submodules and patches succeed.
+    with tempfile.TemporaryDirectory(prefix=f".{name}-", dir=target.parent) as work:
+        checkout = Path(work) / "repo"
+        _run(["git", "init", "--quiet", str(checkout)])
+        _run(["git", "remote", "add", "origin", url], cwd=checkout)
+        _run(["git", "fetch", "--depth=1", "origin", commit], cwd=checkout)
+        _run(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=checkout)
+        if entry.get("submodule_commit"):
+            _run(["git", "submodule", "update", "--init", "--recursive"], cwd=checkout)
+        if entry.get("patch"):
+            _run(["git", "apply", str(BASELINES_ROOT / entry["patch"])], cwd=checkout)
+        _verify_checkout(checkout, entry)
+        checkout.rename(target)
 
 
 def main() -> int:
@@ -109,7 +145,11 @@ def main() -> int:
         selected = [r for r in repos if r["name"] in ROBOCFD4D_REQUIRED]
 
     for entry in selected:
-        fetch_repo(entry, dry_run=args.dry_run)
+        try:
+            fetch_repo(entry, dry_run=args.dry_run)
+        except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
+            print(f"Could not prepare {entry['name']}: {exc}", file=sys.stderr)
+            return 1
     return 0
 
 

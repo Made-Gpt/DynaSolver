@@ -1,25 +1,4 @@
-"""neuraloperator ``UNO`` -- the U-shaped Neural Operator -- on our lattice.
-
-Why this arm exists: our table shows a plain U-Net (2015) beating every newer
-operator on one-step accuracy, which invites "you must be comparing against the
-wrong modern architectures".  UNO (Rahman, Ross & Azizzadenesheli, *U-NO: U-shaped
-Neural Operators*, ICML 2022) is the operator-learning family's own U-net: a
-U-shaped stack of Fourier layers plus horizontal skips, i.e. the modern
-architecture with the same inductive bias (multi-scale + locality-friendly skips).
-Running it separates "U-Net wins because it is local and multi-scale" from
-"U-Net wins because it is old".
-
-Upstream: ``vendor/neuraloperator`` (``neuralop.models.UNO``), the same checkout
-that already backs our FNO and GINO arms, so this needs **no new dependency** in
-the training environment.  The structural arguments come from the vendor's own
-test configuration (see ``official_backends.build_official_uno3d``).
-
-Adaptation, and the only adaptation: the flat ``[B, N, C]`` bank is reshaped to
-the ``[B, C, 18, 18, 36]`` lattice and back, with the flatten order asserted once
-(``multibaseline.lattice``).  Output is the absolute next field (UNO's native
-mapping, like FNO); ``residual=True`` remains available but is not used by the
-headline table.
-"""
+"""NeuralOperator UNO on the native RoboCFD-4D lattice."""
 
 from __future__ import annotations
 
@@ -30,7 +9,7 @@ from .lattice import DEFAULT_GRID, assert_lattice_axis_order
 from .official_backends import build_official_uno3d
 
 
-class WaterLilyUNO(nn.Module):
+class RoboCFDUNO(nn.Module):
     """``[previous_state(4), static_fx(11), node_type(1)]`` -> next state (4)."""
 
     name = "uno"
@@ -73,7 +52,7 @@ class WaterLilyUNO(nn.Module):
     ) -> torch.Tensor:
         """``features`` [B,N,C] or [N,C]; ``query_xyz`` is unused (see module doc)."""
         if features is None:
-            raise ValueError("WaterLilyUNO needs the query-family feature vector")
+            raise ValueError("RoboCFDUNO needs the query-family feature vector")
         squeeze = features.ndim == 2
         fx = features.unsqueeze(0) if squeeze else features
         batch, points, channels = fx.shape
@@ -102,8 +81,8 @@ class WaterLilyUNO(nn.Module):
         return result[0] if squeeze else result
 
 
-def build_official_uno_waterlily(**overrides) -> nn.Module:
-    """Vendor UNO sized for our 18x18x36 lattice (absolute output by default)."""
+def build_official_uno_adapter(**overrides) -> nn.Module:
+    """Vendor UNO sized for our 52x18x34 lattice (absolute output by default)."""
     kwargs = {
         "grid": DEFAULT_GRID,
         "input_channels": 16,
@@ -113,4 +92,4 @@ def build_official_uno_waterlily(**overrides) -> nn.Module:
         "residual": False,
     }
     kwargs.update(overrides)
-    return WaterLilyUNO(**kwargs)
+    return RoboCFDUNO(**kwargs)

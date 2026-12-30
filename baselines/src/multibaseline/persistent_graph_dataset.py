@@ -20,6 +20,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from .contract import resolve_hdf5_path
 from .normalization import StateNormalizer
 
 # Baseline comparison contract: baselines do not receive ``boundary_feat``
@@ -30,16 +31,12 @@ from .normalization import StateNormalizer
 DROP_BOUNDARY_ENV = "MB_BASELINE_DROP_BOUNDARY"
 GRID_SCHEMA_LAYOUT = "grid24_vol_surf"
 CACHE_BYTES_ENV = "MB_DATASET_CACHE_BYTES"
-# A packed trajectory is ~94 MB in memory (36 frames x 27648 cells), so the
-# train split is ~20 GB.  Measured on the shared filesystem: re-reading all 216
-# train trajectories costs ~46 s per epoch, i.e. a small cache only adds ~46 s
-# per epoch while saving ~20 GB of RSS.  Raise MB_DATASET_CACHE_BYTES to
-# 24_000_000_000 to keep the whole split resident (then a warm epoch reads ~1 s).
-DEFAULT_CACHE_BYTES = int(os.environ.get(CACHE_BYTES_ENV, 8 * 1024**3))
+# Bound the per-worker trajectory cache. Set MB_DATASET_CACHE_BYTES to override.
+DEFAULT_CACHE_BYTES = 2_000_000_000
 
 
 def _drop_boundary_default() -> bool:
-    return os.environ.get(DROP_BOUNDARY_ENV, "").strip().lower() in {
+    return os.environ.get(DROP_BOUNDARY_ENV, "1").strip().lower() in {
         "1",
         "true",
         "yes",
@@ -60,26 +57,6 @@ class PersistentTrajectoryRecord:
     transition_time_indices: tuple[int, ...] | None = None
 
 
-def _resolve_hdf5_path(manifest_path: Path, raw_path: str) -> Path:
-    p = Path(raw_path)
-    if p.is_file():
-        return p
-    base = manifest_path.resolve().parent
-    if not p.is_absolute():
-        cand = base / p
-        if cand.is_file():
-            return cand
-        return cand
-    # Fallback: remap legacy absolute paths ending in datasets/<robot>/<file>.h5
-    parts = p.parts
-    if "datasets" in parts:
-        idx = parts.index("datasets")
-        cand = base.joinpath(*parts[idx:])
-        if cand.is_file():
-            return cand
-    return p
-
-
 def _records(manifest: str | Path, split: str) -> list[PersistentTrajectoryRecord]:
     payload = json.loads(Path(manifest).read_text(encoding="utf-8"))
     records: list[PersistentTrajectoryRecord] = []
@@ -90,15 +67,17 @@ def _records(manifest: str | Path, split: str) -> list[PersistentTrajectoryRecor
             PersistentTrajectoryRecord(
                 trajectory_id=str(entry["trajectory_id"]),
                 split=str(entry["split"]),
-                hdf5_path=_resolve_hdf5_path(Path(manifest), str(entry["hdf5_path"])),
+                hdf5_path=resolve_hdf5_path(manifest, str(entry["hdf5_path"])),
                 speed_m_per_s=float(entry.get("speed_m_per_s") or 8.0),
                 volume_points=int(entry["points"]),
                 surface_points=int(entry.get("surface_point_count") or 0),
                 frames=int(entry["frames"]),
                 state_dim=int(entry["state_dim"]),
                 transition_time_indices=(
-                    tuple(int(item) for item in entry["transition_time_indices"])
-                    if entry.get("transition_time_indices")
+                    tuple(int(t) for t in transitions)
+                    if (transitions := entry.get(
+                        "transition_time_indices", entry.get("accepted_transition_indices")
+                    )) is not None
                     else None
                 ),
             )
@@ -116,30 +95,11 @@ def split_counts(manifest: str | Path) -> dict[str, int]:
     return counts
 
 
-def resolve_selection_split(
-    manifest: str | Path,
-    *,
-    preferred: str = "validation",
-    fallback: str = "test",
-) -> str:
-    """Pick the split used for checkpoint selection.
-
-    The final experiment has no validation split at all, so the agreed rule is
-    "select the best checkpoint on test".  Falling back silently would be worse
-    than failing loudly, so the caller records whatever this returns.
-
-    NOTE: selecting on test makes test a *selection* set; say so whenever these
-    numbers are reported.
-    """
-    counts = split_counts(manifest)
-    if counts.get(preferred, 0) > 0:
-        return preferred
-    if counts.get(fallback, 0) > 0:
-        return fallback
-    raise ValueError(
-        f"manifest has neither {preferred!r} nor {fallback!r} trajectories "
-        f"(found {sorted(counts)})"
-    )
+def resolve_selection_split(manifest: str | Path, *, preferred: str = "validation") -> str:
+    """Keep test trajectories out of model selection."""
+    if preferred == "test" or split_counts(manifest).get(preferred, 0) < 1:
+        raise ValueError("Baseline training requires a nonempty validation split")
+    return preferred
 
 
 def iter_samples(
@@ -327,9 +287,6 @@ class PersistentGraphDataset(Dataset):
         self.drop_boundary = (
             _drop_boundary_default() if drop_boundary is None else bool(drop_boundary)
         )
-        # Per-trajectory payloads are ~94 MB each on the final dataset; caching
-        # all 216 train trajectories would hold ~20 GB.  Keep a byte-budgeted
-        # LRU instead (input tensors are cheap to re-read per epoch).
         if cache_max_bytes is None:
             cache_max_bytes = int(os.environ.get(CACHE_BYTES_ENV, DEFAULT_CACHE_BYTES))
         self.cache_max_bytes = max(int(cache_max_bytes), 0)
@@ -370,7 +327,7 @@ class PersistentGraphDataset(Dataset):
     def _log_load(self, trajectory_id: str, kind: str = "grid") -> None:
         """Append one line per real decompression, for sampler A/B accounting.
 
-        Enable with ``MB_DATASET_LOAD_STATS=/tmp/loads.csv``; each worker
+        Enable with ``MB_DATASET_LOAD_STATS=./runs/loads.csv``; each worker
         appends ``pid,kind,trajectory_id``.  Counting distinct (pid, traj)
         pairs tells you how many times a trajectory payload was decompressed.
         """
@@ -418,11 +375,7 @@ class PersistentGraphDataset(Dataset):
     # ------------------------------------------------------------------
     # Grid schema (main-experiment node set)
     #
-    # One packed H5 is ~94 MB, and a shuffled epoch touches every trajectory,
-    # so caching whole files would need ~20 GB per trainer while caching a few
-    # would thrash.  Read only the frames a sample actually needs instead
-    # (~3 MB per sample) and keep a small byte-budgeted frame LRU on top.
-    # ------------------------------------------------------------------
+    # Training and evaluation reuse the byte-limited trajectory cache.
     GRID_FRAME_DATASETS = {
         "state": ("state_raw", np.float32),
         "valid": ("valid_mask", bool),
@@ -438,13 +391,17 @@ class PersistentGraphDataset(Dataset):
             return cached
         self._log_load(record.trajectory_id)
         handle = self._open(record.hdf5_path)
+        surface_key = "surface_mask_flat" if "surface_mask_flat" in handle else "surface_mask"
         payload = {
             "xyz": np.asarray(handle["query_xyz_normalized"], dtype=np.float32),
             "state": np.asarray(handle["state_raw"], dtype=np.float32),
             "valid": np.asarray(handle["valid_mask"], dtype=bool),
+            "fluid": np.asarray(handle["fluid_mask"], dtype=bool),
             "static": np.asarray(handle["static_fx"], dtype=np.float32),
             "boundary": np.asarray(handle["boundary_feat"], dtype=np.float32),
-            "surface": np.asarray(handle["surface_mask_flat"], dtype=bool),
+            "surface": np.asarray(handle[surface_key], dtype=bool).reshape(
+                record.frames, record.volume_points
+            ),
             "loss_weight": np.asarray(handle["loss_weight"], dtype=np.float32),
             "volume_state": np.asarray(handle["volume_state_raw"], dtype=np.float32).reshape(
                 record.frames, record.volume_points, 4
@@ -468,7 +425,11 @@ class PersistentGraphDataset(Dataset):
             return hit["value"]
         dataset_name, dtype = self.GRID_FRAME_DATASETS[name]
         handle = self._open(record.hdf5_path)
+        if name == "surface" and "surface_mask_flat" in handle:
+            dataset_name = "surface_mask_flat"
         value = np.asarray(handle[dataset_name][frame], dtype=dtype)
+        if name == "surface":
+            value = value.reshape(record.volume_points)
         self._payload_put(key, {"value": value})
         return value
 
@@ -492,9 +453,9 @@ class PersistentGraphDataset(Dataset):
     def _grid_item(
         self, record: PersistentTrajectoryRecord, time_index: int
     ) -> dict[str, torch.Tensor | int | str]:
-        """Main-experiment node set: one row per 24x24x48 grid cell.
+        """Main-experiment node set: one row per grid cell.
 
-        Matches qianrui's contract exactly:
+        Matches the training contract exactly:
           - ``previous_state`` = normalised state at t, ``target_state`` at t+1
           - ``static_fx`` at t+1, ``boundary_feat`` at t
           - ``mask`` = valid(t+1), ``weight`` = HDF5 ``loss_weight``
@@ -513,7 +474,7 @@ class PersistentGraphDataset(Dataset):
         prev_valid = arrays["valid"][t, :n]
         target_valid_full = arrays["valid"][t1, :n]
         weight = np.asarray(arrays["loss_weight"][:n], dtype=np.float32)
-        # qianrui's contract: the per-node weight is the *static* HDF5
+        # the training contract: the per-node weight is the *static* HDF5
         # loss_weight (frame 0), and the loss mask is (that weight > 0) AND the
         # per-transition valid mask at t+1.
         target_valid = target_valid_full & (weight > 0.0)
@@ -547,7 +508,7 @@ class PersistentGraphDataset(Dataset):
         target_norm = np.asarray(self.normalizer.encode(safe_target, u_ref_m_per_s=speed), dtype=np.float32)
         target_norm[~target_valid] = 0.0
 
-        # Senior split supervision: volume = fluid & ~surface & finite,
+        # Separate supervision for volume and surface nodes: volume = fluid & ~surface & finite,
         # surface = surface & finite.  Never shared.
         surface_t1 = arrays["surface"][t1, :n]
         volume_state_t1 = arrays["volume_state"][t1, :n]
@@ -576,6 +537,9 @@ class PersistentGraphDataset(Dataset):
             "robot": record.trajectory_id.split("_")[0],
             "split": record.split,
             "current_frame": t,
+            "previous_valid": torch.from_numpy(np.ascontiguousarray(prev_valid)),
+            "previous_fluid": torch.from_numpy(np.ascontiguousarray(arrays["fluid"][t, :n])),
+            "target_fluid": torch.from_numpy(np.ascontiguousarray(arrays["fluid"][t1, :n])),
             "xyz": torch.from_numpy(np.ascontiguousarray(xyz[:n])),
             "previous_state": torch.from_numpy(np.ascontiguousarray(prev_norm)),
             "target_state": torch.from_numpy(np.ascontiguousarray(target_norm)),
@@ -608,7 +572,6 @@ class PersistentGraphDataset(Dataset):
             ns = min(ns, int(self.surface_point_limit))
         if not self.include_surface:
             ns = 0
-        total = nv + ns
 
         vol_valid_t = arrays["valid_mask"][t, :nv]
         vol_fluid_t = arrays["fluid_mask"][t, :nv]

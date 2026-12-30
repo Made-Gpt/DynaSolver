@@ -1,11 +1,10 @@
 import torch
 import torch.nn as nn
-import numpy as np
-from timm.models.layers import trunc_normal_
-from layers.Physics_Attention import Physics_Attention_Irregular_Mesh
-from layers.Physics_Attention import Physics_Attention_Structured_Mesh_1D
-from layers.Physics_Attention import Physics_Attention_Structured_Mesh_2D
-from layers.Physics_Attention import Physics_Attention_Structured_Mesh_3D
+from torch.nn.init import trunc_normal_
+from dynasolver.layers.Physics_Attention import Physics_Attention_Irregular_Mesh
+from dynasolver.layers.Physics_Attention import Physics_Attention_Structured_Mesh_1D
+from dynasolver.layers.Physics_Attention import Physics_Attention_Structured_Mesh_2D
+from dynasolver.layers.Physics_Attention import Physics_Attention_Structured_Mesh_3D
 import torch.utils.checkpoint as checkpoint
 
 PHYSICS_ATTENTION = {
