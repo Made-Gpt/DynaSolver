@@ -1,11 +1,11 @@
 """Official Transolver wired to the WaterLily persistent contract.
 
-Upstream: Transolver (ICML 2024) — ``thuml/Transolver``.  We reuse the spatial
-``Transolver.py`` and ``Physics_Attention.py`` bundled in ``dynasolver/`` (or
-an optional override via ``GEOPT_ROOT``):
+Upstream: Transolver (ICML 2024) — ``thuml/Transolver``.  The publication code
+also ships inside this account's IPC-GeoPT checkout, and we import it from there
+instead of vendoring a second copy so the numbers stay traceable to one file:
 
-    dynasolver/models/Transolver.py
-    dynasolver/layers/Physics_Attention.py
+    vendor/GeoPT/models/Transolver.py
+    vendor/GeoPT/layers/Physics_Attention.py
 
 The run manifest records that root path so a run can be traced back to the exact
 source tree.
@@ -37,13 +37,8 @@ from types import SimpleNamespace
 import torch
 import torch.nn as nn
 
-#: Package root providing models/Transolver.py and layers/Physics_Attention.py.
-GEOPT_ROOT = Path(
-    os.environ.get(
-        "GEOPT_ROOT",
-        str(Path(__file__).resolve().parents[3] / "dynasolver"),
-    )
-)
+#: Local checkout that carries the official publication code.
+GEOPT_ROOT = Path(os.environ.get("GEOPT_ROOT", str(Path(__file__).resolve().parents[2] / "vendor" / "GeoPT")))
 
 
 def _ensure_timm() -> None:

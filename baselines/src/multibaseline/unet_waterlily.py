@@ -33,6 +33,9 @@ documented ablation, matching the DeepONet/FNO arms.
 
 from __future__ import annotations
 
+import math
+import os
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -42,7 +45,7 @@ from .official_backends import build_official_unet3d
 
 #: The vendor resamples only the last two axes by ``prod(dim_mults[:-1]) = 4``;
 #: our Y axis is 18, so it is zero-padded to 24 and cropped back.
-DEFAULT_PAD_TO = 24
+DEFAULT_PAD_TO = int(os.environ.get("MB_UNET_PAD", "24"))
 #: configs/controlled_cylinder/unet.yaml
 DEFAULT_DIM_MULTS: tuple[int, ...] = (1, 2, 4)
 
@@ -77,12 +80,15 @@ class WaterLilyUnet3d(nn.Module):
         # them -- the factor is 2**(n-1), NOT prod(dim_mults[:-1]).
         downsample_factor = 2 ** (len(dim_mults) - 1)
         self.padded_y = int(pad_to) if int(pad_to) >= g1 else g1
-        if self.padded_y % downsample_factor or g2 % downsample_factor:
+        if self.padded_y % downsample_factor:
             raise ValueError(
-                f"the vendor resamples only the (x, y) axes, so both must be "
-                f"divisible by {downsample_factor}; got padded_y={self.padded_y} "
-                f"and grid[2]={g2}"
+                f"padded_y={self.padded_y} must be divisible by {downsample_factor}"
             )
+        # The vendor also stride-2 resamples the z axis; pad it up to the next
+        # multiple of the same factor (75x25x50 -> padded_z=52) and crop back.
+        self.padded_z = int(math.ceil(g2 / downsample_factor) * downsample_factor)
+        self.pad_z_lo = (self.padded_z - g2) // 2
+        self.pad_z_hi = (self.padded_z - g2) - self.pad_z_lo
         # ``dim = input_shape[1]`` becomes the GroupNorm's channel count; the
         # vendor's default ``resnet_groups=8`` requires it to be divisible by 8.
         if self.padded_y % 8:
@@ -133,17 +139,22 @@ class WaterLilyUnet3d(nn.Module):
 
         # [B, N, C] -> the vendor's [B, t, x, y, channels] = [B, X, Y, Z, C].
         lattice = fx.reshape(batch, g0, g1, g2, channels)
-        if self.padded_y != g1:
-            # F.pad's spec counts dimensions from the right: (c, y, x, t).
-            lattice = F.pad(lattice, (0, 0, 0, 0, self.pad_lo, self.pad_hi, 0, 0))
+        if self.padded_y != g1 or self.padded_z != g2:
+            # F.pad's spec counts dimensions from the right: (c, z, y, t).
+            lattice = F.pad(
+                lattice,
+                (0, 0, self.pad_z_lo, self.pad_z_hi, self.pad_lo, self.pad_hi, 0, 0),
+            )
         prediction = self.backbone(lattice)
-        expected = (batch, g0, self.padded_y, g2, self.output_channels)
+        expected = (batch, g0, self.padded_y, self.padded_z, self.output_channels)
         if prediction.shape != expected:
             raise ValueError(
                 f"vendor Unet3d returned {tuple(prediction.shape)}, expected {expected}"
             )
-        if self.padded_y != g1:
-            prediction = prediction[:, :, self.pad_lo : self.pad_lo + g1]
+        if self.padded_y != g1 or self.padded_z != g2:
+            prediction = prediction[
+                :, :, self.pad_lo : self.pad_lo + g1, self.pad_z_lo : self.pad_z_lo + g2
+            ]
         result = prediction.reshape(batch, points, self.output_channels)
         if self.residual:
             result = result + fx[..., : self.output_channels]

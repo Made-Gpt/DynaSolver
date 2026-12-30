@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from multibaseline.losses import qianrui_weighted_mse  # noqa: E402
+from multibaseline.losses import weighted_mse  # noqa: E402
 from multibaseline.perf import enable_fast_math, selection_indices  # noqa: E402
 from multibaseline.rollout import (  # noqa: E402
     ROLLOUT_CSV_FIELDS,
@@ -144,7 +144,7 @@ def run_epoch(
                 target = torch.stack([s["target_state"] for s in samples]).to(device)
                 mask = torch.stack([s["target_mask"] for s in samples]).to(device)
                 weight = torch.stack([s["weight"] for s in samples]).to(device)
-                loss = qianrui_weighted_mse(prediction, target, mask, weight)
+                loss = weighted_mse(prediction, target, mask, weight)
                 if training:
                     loss.backward()
                 total += float(loss.detach()) * len(samples)
@@ -155,7 +155,7 @@ def run_epoch(
                     target = sample["target_state"].to(device)
                     mask = sample["target_mask"].to(device)
                     weight = sample["weight"].to(device)
-                    loss = qianrui_weighted_mse(
+                    loss = weighted_mse(
                         prediction.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0), weight.unsqueeze(0)
                     )
                     if training:
@@ -234,7 +234,7 @@ def main() -> None:
         "epochs": args.epochs,
         "patience": args.patience,
         "seed": args.seed,
-        "loss_metric": "qianrui_weighted_mse",
+        "loss_metric": "weighted_mse",
         "tf32": fast_math,
         "selection_samples": int(args.selection_samples),
         "selection_split": selection_split,
@@ -250,7 +250,7 @@ def main() -> None:
         target = sample["target_state"].to(device)
         mask = sample["target_mask"].to(device)
         weight = sample["weight"].to(device)
-        loss = qianrui_weighted_mse(
+        loss = weighted_mse(
             prediction.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0), weight.unsqueeze(0)
         )
         loss.backward()

@@ -93,7 +93,7 @@ def _import_multibaseline(baseline_root: Path):
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--arm", required=True)
-    p.add_argument("--run-dir", type=Path, required=True)
+    p.add_argument("--run-dir", type=Path, default=None)
     p.add_argument("--manifest", type=Path, required=True)
     p.add_argument("--normalizer", type=Path, required=True)
     p.add_argument("--checkpoint", default="checkpoint_best_rollout.pt")
@@ -106,7 +106,9 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--device", default="cuda")
     p.add_argument("--max-test-trajs", type=int, default=0, help="0 = all")
-    p.add_argument("--horizon", type=int, default=0, help="0 = full traj")
+    p.add_argument("--split", default="test", choices=("train", "validation", "test"))
+    p.add_argument("--metric-space", default="nondim", choices=("nondim", "standardized"))
+    p.add_argument("--horizon", "--max-steps", dest="horizon", type=int, default=0, help="0 = full traj")
     p.add_argument("--decimals", type=int, default=6)
     p.add_argument("--neighbors", type=int, default=16)
     p.add_argument(
@@ -174,6 +176,8 @@ def rollout_vp_baseline(
     horizon: int = 0,
     robots: set[str] | None = None,
     traj_ids_keep: set[str] | None = None,
+    normalizer=None,
+    metric_space: str = 'nondim',
     save_fields: bool = False,
     fields_dir: Path | None = None,
 ) -> dict[str, Any]:
@@ -197,6 +201,10 @@ def rollout_vp_baseline(
     p_curves: list[list[float]] = []
     all_curves: list[list[float]] = []
 
+    mean_t = std_t = None
+    if metric_space == 'nondim' and normalizer is not None:
+        mean_t = torch.as_tensor(normalizer.mean, dtype=torch.float32, device=device)
+        std_t = torch.as_tensor(normalizer.std, dtype=torch.float32, device=device)
     if model is not None:
         model.eval()
     for ti, tid in enumerate(traj_ids):
@@ -239,9 +247,14 @@ def rollout_vp_baseline(
             mask = sample["target_mask"].to(device)
             weight = sample["weight"].to(device)
             pred = prediction if prediction.device == device else prediction.to(device)
-            all_list.append(_rel_l2(pred, target, mask, weight))
-            vel_list.append(_rel_l2(pred, target, mask, weight, slice(0, 3)))
-            p_list.append(_rel_l2(pred, target, mask, weight, slice(3, 4)))
+            if mean_t is not None and std_t is not None:
+                pred_m = pred * std_t + mean_t
+                target_m = target * std_t + mean_t
+            else:
+                pred_m, target_m = pred, target
+            all_list.append(_rel_l2(pred_m, target_m, mask, weight))
+            vel_list.append(_rel_l2(pred_m, target_m, mask, weight, slice(0, 3)))
+            p_list.append(_rel_l2(pred_m, target_m, mask, weight, slice(3, 4)))
             window.append(pred.detach().cpu())
             if len(window) > history_frames:
                 del window[0]
@@ -330,20 +343,23 @@ def main() -> int:
     arm_key = re.sub(r"_(v[0-9]+|legacy[0-9]*)$", "", args.arm)
 
     normalizer = StateNormalizer.from_json(args.normalizer)
-    history_frames = 1
-    run_manifest_path = args.run_dir / "run_manifest.json"
-    if run_manifest_path.is_file():
-        history_frames = max(
-            int(json.loads(run_manifest_path.read_text()).get("history_frames", 1) or 1),
-            1,
-        )
+    if arm_key != "persistence" and args.run_dir is None:
+        raise SystemExit("--run-dir is required unless --arm persistence")
+    history_frames = 5 if arm_key == "gns" else 1
+    if args.run_dir is not None:
+        run_manifest_path = args.run_dir / "run_manifest.json"
+        if run_manifest_path.is_file():
+            history_frames = max(
+                int(json.loads(run_manifest_path.read_text()).get("history_frames", history_frames) or history_frames),
+                1,
+            )
     traj_ids_keep: set[str] | None = None
     if str(args.traj_ids).strip():
         traj_ids_keep = {x.strip() for x in str(args.traj_ids).split(",") if x.strip()}
 
     # When targeting specific traj-ids, include train+test (failure wind sweeps
     # may need train-split cases like a1_u2_yaw_p0 / a1_u8_yaw_p0).
-    splits = ("test",)
+    splits = (args.split,)
     if traj_ids_keep:
         splits = ("train", "test")
     datasets = [
@@ -414,6 +430,8 @@ def main() -> int:
         horizon=args.horizon,
         robots=robots,
         traj_ids_keep=traj_ids_keep,
+        normalizer=normalizer,
+        metric_space=args.metric_space,
         save_fields=bool(args.save_fields),
         fields_dir=fields_dir,
     )
@@ -441,6 +459,7 @@ def main() -> int:
             "relative_l2_pressure": float(
                 np.mean([t["relative_l2_pressure_mean"] for t in per_traj])
             ),
+            "mean_rel_l2": float(0.5 * (np.mean([t["relative_l2_velocity_mean"] for t in per_traj]) + np.mean([t["relative_l2_pressure_mean"] for t in per_traj]))),
         },
         "per_frame": {
             "relative_l2_all": all_mean_per_frame,
@@ -489,6 +508,7 @@ def main() -> int:
     print(f"relative_l2_all      = {avg['relative_l2_all']:.{nd}f}", flush=True)
     print(f"relative_l2_velocity = {avg['relative_l2_velocity']:.{nd}f}", flush=True)
     print(f"relative_l2_pressure = {avg['relative_l2_pressure']:.{nd}f}", flush=True)
+    print(f"mean_rel_l2          = {avg['mean_rel_l2']:.{nd}f}", flush=True)
     print(f"wrote {dest}", flush=True)
     return 0
 

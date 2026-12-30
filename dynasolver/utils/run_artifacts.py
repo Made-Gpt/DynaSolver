@@ -311,7 +311,7 @@ class RunArtifactWriter:
     def persist_history(self, history: list[dict]) -> None:
         if not history:
             return
-        from scripts.train_temporal_cfd import write_history_csv
+        from dynasolver.train import write_history_csv
 
         write_history_csv(self.output_dir / "epoch_history.csv", history)
         if self.write_history_json:

@@ -6,7 +6,11 @@ from collections import OrderedDict
 
 import torch
 
-from .losses import qianrui_weighted_relative_l2, weighted_relative_l2
+from .losses import (
+    qianrui_weighted_relative_l2,
+    relative_l2_breakdown_torch,
+    weighted_relative_l2,
+)
 
 # Same reporting depths as qianrui's main experiment
 # (``ROLLOUT_REPORT_DEPTHS = (1, 4, 10, 25, 50, 100)``); depths beyond the
@@ -20,6 +24,14 @@ ROLLOUT_REPORT_DEPTHS: tuple[int, ...] = (1, 4, 10, 15, 25, 50, 100)
 ROLLOUT_CSV_FIELDS: tuple[str, ...] = (
     "validation_rollout_relative_l2",
     "validation_rollout_relative_l2_final",
+    "validation_rollout_velocity",
+    "validation_rollout_pressure",
+    "validation_rollout_overall",
+    "validation_rollout_balanced",
+    "validation_rollout_velocity_final",
+    "validation_rollout_pressure_final",
+    "validation_rollout_overall_final",
+    "validation_rollout_balanced_final",
     "validation_rollout_relL2_at_1",
     "validation_rollout_relL2_at_4",
     "validation_rollout_relL2_at_10",
@@ -36,6 +48,14 @@ def rollout_csv_row(metrics: dict[str, float]) -> dict[str, float]:
     return {
         "validation_rollout_relative_l2": metrics.get("relative_l2_mean", nan),
         "validation_rollout_relative_l2_final": metrics.get("relative_l2_final", nan),
+        "validation_rollout_velocity": metrics.get("velocity_mean", nan),
+        "validation_rollout_pressure": metrics.get("pressure_mean", nan),
+        "validation_rollout_overall": metrics.get("overall_mean", nan),
+        "validation_rollout_balanced": metrics.get("balanced_mean", nan),
+        "validation_rollout_velocity_final": metrics.get("velocity_final", nan),
+        "validation_rollout_pressure_final": metrics.get("pressure_final", nan),
+        "validation_rollout_overall_final": metrics.get("overall_final", nan),
+        "validation_rollout_balanced_final": metrics.get("balanced_final", nan),
         "validation_rollout_relL2_at_1": metrics.get("relative_l2_at_1", nan),
         "validation_rollout_relL2_at_4": metrics.get("relative_l2_at_4", nan),
         "validation_rollout_relL2_at_10": metrics.get("relative_l2_at_10", nan),
@@ -171,6 +191,17 @@ def rollout_metrics_batched(
     """
     was_training = model.training
     model.eval()
+    normalizer = getattr(dataset, "normalizer", None)
+    mean = (
+        torch.as_tensor(normalizer.mean, dtype=torch.float32, device=device)
+        if normalizer is not None
+        else None
+    )
+    std = (
+        torch.as_tensor(normalizer.std, dtype=torch.float32, device=device)
+        if normalizer is not None
+        else None
+    )
     try:
         grouped = select_rollout_trajectories(dataset, indices, max_trajs)
         selected = [tid for tid, (_items, _robot) in grouped.items() if len(grouped[tid][0]) >= 2]
@@ -185,7 +216,9 @@ def rollout_metrics_batched(
         from .persistent_graph_dataset import iter_sample_groups
 
         buffer: list[dict] = []          # pending per-trajectory sample lists
-        per_traj_step_rel: dict[int, list[float]] = {}
+        per_traj_step = {
+            key: {} for key in ("velocity", "pressure", "overall", "balanced")
+        }
         steps_seen: list[int] = []
         n_done = 0
 
@@ -225,16 +258,36 @@ def rollout_metrics_batched(
                     prediction = prediction.unsqueeze(0)
                 for slot, group in enumerate(chunk):
                     target_sample = group[k]
-                    target = target_sample["target_state"].to(device).unsqueeze(0)
-                    mask = target_sample["target_mask"].to(device).unsqueeze(0)
                     weight = target_sample["weight"].to(device).unsqueeze(0)
-                    rel = weighted_relative_l2(
-                        prediction[slot : slot + 1], target, mask, weight
-                    )
                     key = base + slot
-                    per_traj_step_rel.setdefault(key, []).append(
-                        float(rel.detach().cpu()[0])
-                    )
+                    if mean is not None and "volume_target" in target_sample:
+                        vol_tgt = target_sample["volume_target"].to(device).unsqueeze(0)
+                        vol_mask = target_sample["volume_mask"].to(device).unsqueeze(0)
+                        sur_tgt = target_sample["surface_target"].to(device).unsqueeze(0)
+                        sur_mask = target_sample["surface_mask"].to(device).unsqueeze(0)
+                        merged_mask = (vol_mask | sur_mask).to(torch.bool)
+                        merged_tgt = torch.where(vol_mask.unsqueeze(-1), vol_tgt, sur_tgt)
+                        vel, pres, overall, balanced = relative_l2_breakdown_torch(
+                            prediction[slot : slot + 1],
+                            merged_tgt,
+                            merged_mask,
+                            weight,
+                            mean,
+                            std,
+                        )
+                        per_traj_step["velocity"].setdefault(key, []).append(float(vel.item()))
+                        per_traj_step["pressure"].setdefault(key, []).append(float(pres.item()))
+                        per_traj_step["overall"].setdefault(key, []).append(float(overall.item()))
+                        per_traj_step["balanced"].setdefault(key, []).append(float(balanced.item()))
+                    else:
+                        target = target_sample["target_state"].to(device).unsqueeze(0)
+                        mask = target_sample["target_mask"].to(device).unsqueeze(0)
+                        rel = weighted_relative_l2(
+                            prediction[slot : slot + 1], target, mask, weight
+                        )
+                        per_traj_step["overall"].setdefault(key, []).append(
+                            float(rel.detach().cpu()[0])
+                        )
                     window = histories[slot]
                     window.append(prediction[slot].detach().cpu())
                     if len(window) > history_frames:
@@ -248,22 +301,33 @@ def rollout_metrics_batched(
         if buffer:
             run_chunk(buffer)
 
-        traces = [per_traj_step_rel[i] for i in sorted(per_traj_step_rel)]
-        traces = [t for t in traces if t]
-        if not traces:
+        metrics: dict[str, float] = {}
+        overall_traces: list[list[float]] = []
+        n_trajs = 0
+        for group_key in ("velocity", "pressure", "overall", "balanced"):
+            traces = [per_traj_step[group_key][i] for i in sorted(per_traj_step[group_key])]
+            traces = [t for t in traces if t]
+            if not traces:
+                continue
+            n_trajs = max(n_trajs, len(traces))
+            means = [sum(t) / len(t) for t in traces]
+            finals = [t[-1] for t in traces]
+            metrics[f"{group_key}_mean"] = sum(means) / len(means)
+            metrics[f"{group_key}_final"] = sum(finals) / len(finals)
+            if group_key == "overall":
+                overall_traces = traces
+        if not overall_traces:
             print("[rollout] no rollout steps produced; skipping", flush=True)
             return {}
-        means = [sum(t) / len(t) for t in traces]
-        finals = [t[-1] for t in traces]
-        metrics = {
-            "relative_l2_mean": sum(means) / len(means),
-            "relative_l2_final": sum(finals) / len(finals),
-            "relative_l2_ar0": sum(t[0] for t in traces) / len(traces),
-            "n_trajs": float(len(traces)),
-            "steps": float(min(steps_seen) if steps_seen else min(len(t) for t in traces)),
-        }
+        metrics["relative_l2_mean"] = metrics["overall_mean"]
+        metrics["relative_l2_final"] = metrics["overall_final"]
+        metrics["relative_l2_ar0"] = sum(t[0] for t in overall_traces) / len(overall_traces)
+        metrics["n_trajs"] = float(n_trajs)
+        metrics["steps"] = float(
+            min(steps_seen) if steps_seen else min(len(t) for t in overall_traces)
+        )
         for depth in depths:
-            values = [t[depth - 1] for t in traces if len(t) >= depth]
+            values = [t[depth - 1] for t in overall_traces if len(t) >= depth]
             if values:
                 metrics[f"relative_l2_at_{depth}"] = sum(values) / len(values)
         return metrics

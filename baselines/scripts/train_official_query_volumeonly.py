@@ -31,13 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from multibaseline.gaot3d_waterlily import (  # noqa: E402
-    build_waterlily_gaot3d,
-    run_gaot_forward,
-    run_gaot_forward_batched,
-)
-from multibaseline.abupt_waterlily import WaterLilyABUPT  # noqa: E402
-from multibaseline.losses import qianrui_weighted_mse  # noqa: E402
+from multibaseline.losses import weighted_mse  # noqa: E402
 from multibaseline.perf import enable_fast_math, selection_indices  # noqa: E402
 from multibaseline.rollout import (  # noqa: E402
     ROLLOUT_CSV_FIELDS,
@@ -45,24 +39,6 @@ from multibaseline.rollout import (  # noqa: E402
     rollout_csv_row,
 )
 from multibaseline.normalization import StateNormalizer  # noqa: E402
-from multibaseline.official_backends import build_official_gino  # noqa: E402
-from multibaseline.dpot_waterlily import build_waterlily_dpot  # noqa: E402
-from multibaseline.transolver_waterlily import build_official_transolver  # noqa: E402
-from multibaseline.deeponet_model import (  # noqa: E402
-    build_official_deeponet_waterlily,
-)
-from multibaseline.fno_waterlily import build_official_fno_waterlily  # noqa: E402
-from multibaseline.unet_waterlily import build_official_unet_waterlily  # noqa: E402
-from multibaseline.gnot_waterlily import build_official_gnot_waterlily  # noqa: E402
-from multibaseline.p3d_waterlily import build_official_p3d_waterlily  # noqa: E402
-from multibaseline.mwt_waterlily import build_official_mwt_waterlily  # noqa: E402
-from multibaseline.uno_waterlily import build_official_uno_waterlily  # noqa: E402
-from multibaseline.cno_waterlily import build_official_cno_waterlily  # noqa: E402
-from multibaseline.graphvit_waterlily import build_official_graphvit_waterlily  # noqa: E402
-from multibaseline.dilresnet_waterlily import (  # noqa: E402
-    build_official_dilresnet_waterlily,
-)
-from multibaseline.gat_waterlily import build_official_gat_waterlily  # noqa: E402
 from multibaseline.persistent_graph_dataset import (  # noqa: E402
     PersistentGraphDataset,
     iter_batches,
@@ -286,6 +262,7 @@ def run_batch(
     fall back to per-sample forwards, keeping the result identical either way.
     """
     if name == "gaot":
+        from multibaseline.gaot3d_waterlily import run_gaot_forward_batched
         return run_gaot_forward_batched(
             model,
             pos_list=[s["xyz"].to(device) for s in samples],
@@ -321,8 +298,10 @@ def run_batch(
 def build_model(name: str, feature_dim: int = QUERY_FEATURE_DIM):
     """Build the official backbone with the query-family feature width."""
     if name == "gino":
+        from multibaseline.official_backends import build_official_gino
         return build_official_gino(in_channels=int(feature_dim), out_channels=4)
     if name == "gaot":
+        from multibaseline.gaot3d_waterlily import build_waterlily_gaot3d
         return build_waterlily_gaot3d(
             input_channels=int(feature_dim),
             latent_tokens=(8, 8, 8),
@@ -330,14 +309,17 @@ def build_model(name: str, feature_dim: int = QUERY_FEATURE_DIM):
             radius=0.08,
         )
     if name == "abupt":
+        from multibaseline.abupt_waterlily import WaterLilyABUPT
         return WaterLilyABUPT(dim=192, state_channels=int(feature_dim))
     if name == "transolver":
+        from multibaseline.transolver_waterlily import build_official_transolver
         return build_official_transolver(fun_dim=int(feature_dim), out_dim=4)
     if name == "transolver_official_recipe":
         # Fairness control: the same official files, but the published recipe
         # (upstream exp_*.py defaults) instead of our larger configuration.
         # Everything else -- residual output, 16-channel input contract, batch
         # size, epochs, seed 17, full-test selection -- is identical.
+        from multibaseline.transolver_waterlily import build_official_transolver
         return build_official_transolver(
             fun_dim=int(feature_dim),
             out_dim=4,
@@ -348,72 +330,91 @@ def build_model(name: str, feature_dim: int = QUERY_FEATURE_DIM):
             mlp_ratio=1,
         )
     if name == "dpot":
+        from multibaseline.dpot_waterlily import build_waterlily_dpot
         return build_waterlily_dpot(in_channels=int(feature_dim), out_channels=4)
     if name == "fno":
         # Vendor neuraloperator FNO_Medium3d recipe, absolute output (faithful).
+        from multibaseline.fno_waterlily import build_official_fno_waterlily
         return build_official_fno_waterlily(input_channels=int(feature_dim))
     if name == "fno_res":
         # Ablation: same network, prediction expressed as prev + delta.
+        from multibaseline.fno_waterlily import build_official_fno_waterlily
         return build_official_fno_waterlily(
             input_channels=int(feature_dim), residual=True
         )
     if name == "unet":
         # Vendor RealPDEBench Unet3d, instantiated exactly as their loader does.
+        from multibaseline.unet_waterlily import build_official_unet_waterlily
         return build_official_unet_waterlily(input_channels=int(feature_dim))
     if name == "unet_res":
         # Ablation: same network, prediction expressed as prev + delta.
+        from multibaseline.unet_waterlily import build_official_unet_waterlily
         return build_official_unet_waterlily(
             input_channels=int(feature_dim), residual=True
         )
     if name == "gnot":
         # Vendor GNOT (multi-input variant), absolute next field.
+        from multibaseline.gnot_waterlily import build_official_gnot_waterlily
         return build_official_gnot_waterlily(feature_dim=int(feature_dim))
     if name == "gnot_res":
         # Ablation: same network, prediction expressed as prev + delta.
+        from multibaseline.gnot_waterlily import build_official_gnot_waterlily
         return build_official_gnot_waterlily(
             feature_dim=int(feature_dim), residual=True
         )
     if name == "p3d":
         # Vendor P3D backbone, single forward pass on the clean field.
+        from multibaseline.p3d_waterlily import build_official_p3d_waterlily
         return build_official_p3d_waterlily(input_channels=int(feature_dim))
     if name == "p3d_res":
         # Ablation: same network, prediction expressed as prev + delta.
+        from multibaseline.p3d_waterlily import build_official_p3d_waterlily
         return build_official_p3d_waterlily(
             input_channels=int(feature_dim), residual=True
         )
     if name == "mwt":
         # Vendor RealPDEBench multiwavelet transformer, absolute next field.
+        from multibaseline.mwt_waterlily import build_official_mwt_waterlily
         return build_official_mwt_waterlily(input_channels=int(feature_dim))
     if name == "uno":
+        from multibaseline.uno_waterlily import build_official_uno_waterlily
         return build_official_uno_waterlily(input_channels=int(feature_dim))
     if name == "cno":
+        from multibaseline.cno_waterlily import build_official_cno_waterlily
         return build_official_cno_waterlily(input_channels=int(feature_dim))
     if name == "graphvit":
+        from multibaseline.graphvit_waterlily import build_official_graphvit_waterlily
         return build_official_graphvit_waterlily(input_channels=int(feature_dim))
     if name in DILRESNET_ARMS:
         # DilResNet (dilated residual CNN, Stachenfeld et al. ICLR 2022):
         # full resolution everywhere, dilated convs for the receptive field,
         # absolute output, no lattice padding.
+        from multibaseline.dilresnet_waterlily import build_official_dilresnet_waterlily
         return build_official_dilresnet_waterlily(input_channels=int(feature_dim))
     if name in GAT_ARMS:
         # GAT (Velickovic et al. ICLR 2018) over the cached 6-NN lattice graph.
+        from multibaseline.gat_waterlily import build_official_gat_waterlily
         return build_official_gat_waterlily(input_channels=int(feature_dim))
     if name == "mwt_res":
         # Ablation: same network, prediction expressed as prev + delta.
+        from multibaseline.mwt_waterlily import build_official_mwt_waterlily
         return build_official_mwt_waterlily(
             input_channels=int(feature_dim), residual=True
         )
     if name == "deeponet":
         # Official RealPDEBench 3-D CNN DeepONet; branch sees the same 16
         # channels every other arm gets (state + static_fx + node_type).
+        from multibaseline.deeponet_model import build_official_deeponet_waterlily
         return build_official_deeponet_waterlily(input_channels=int(feature_dim))
     if name == "deeponet_official_s4":
         # Ablation: branch sees only the 4 state channels (the most literal
         # reading of "the input function is the current state field").
+        from multibaseline.deeponet_model import build_official_deeponet_waterlily
         return build_official_deeponet_waterlily(input_channels=4)
     if name == "deeponet_official_res":
         # Ablation: identical official architecture, residual output.  Kept
         # beside the absolute form so both numbers can be reported.
+        from multibaseline.deeponet_model import build_official_deeponet_waterlily
         return build_official_deeponet_waterlily(
             input_channels=int(feature_dim), residual=True
         )
@@ -453,7 +454,7 @@ def run_epoch(
                 mask = torch.stack([s["target_mask"] for s in samples]).to(device)
                 weight = torch.stack([s["weight"] for s in samples]).to(device)
                 pred_b = prediction.unsqueeze(0) if prediction.ndim == 2 else prediction
-                loss = qianrui_weighted_mse(pred_b, target, mask, weight)
+                loss = weighted_mse(pred_b, target, mask, weight)
                 if training:
                     loss.backward()
                 total += float(loss.detach()) * len(samples)
@@ -465,7 +466,7 @@ def run_epoch(
                     mask = sample["target_mask"].to(device)
                     weight = sample["weight"].to(device)
                     pred_b = prediction.unsqueeze(0) if prediction.ndim == 2 else prediction
-                    loss = qianrui_weighted_mse(
+                    loss = weighted_mse(
                         pred_b, target.unsqueeze(0), mask.unsqueeze(0), weight.unsqueeze(0)
                     )
                     if training:
@@ -590,7 +591,7 @@ def main() -> None:
         "epochs": args.epochs,
         "patience": args.patience,
         "seed": args.seed,
-        "loss_metric": "qianrui_weighted_mse",
+        "loss_metric": "weighted_mse",
         "tf32": fast_math,
         "selection_samples": int(args.selection_samples),
         "selection_split": selection_split,
@@ -609,7 +610,7 @@ def main() -> None:
         mask = sample["target_mask"].to(device)
         weight = sample["weight"].to(device)
         pred_b = prediction.unsqueeze(0) if prediction.ndim == 2 else prediction
-        loss = qianrui_weighted_mse(pred_b, target.unsqueeze(0), mask.unsqueeze(0), weight.unsqueeze(0))
+        loss = weighted_mse(pred_b, target.unsqueeze(0), mask.unsqueeze(0), weight.unsqueeze(0))
         loss.backward()
         result = {
             "status": "passed",

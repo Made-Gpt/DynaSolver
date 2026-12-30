@@ -13,8 +13,20 @@ from .contract import Trajectory, inspect_manifest, ordered_point_indices
 from .normalization import StateNormalizer
 
 
-CACHE_VERSION = "g1_ordered_normalized_npy_v2_speed_ref"
-ARRAY_NAMES = ("query_xyz", "static_fx", "boundary_feat", "state", "loss_mask", "loss_weight")
+CACHE_VERSION = "g1_ordered_normalized_npy_v3_vol_surf"
+ARRAY_NAMES = (
+    "query_xyz",
+    "static_fx",
+    "boundary_feat",
+    "state",
+    "state_mask",
+    "volume_state",
+    "volume_mask",
+    "surface_state",
+    "surface_mask",
+    "loss_mask",
+    "loss_weight",
+)
 
 
 def _sha256_file(path: str | Path) -> str:
@@ -43,21 +55,45 @@ def _read_ordered_trajectory(
         raw_state = np.asarray(handle["state_raw"], dtype=np.float32)[:, indices]
         valid = np.asarray(handle["valid_mask"], dtype=bool)[:, indices]
         fluid = np.asarray(handle["fluid_mask"], dtype=bool)[:, indices]
+        volume_state = np.asarray(handle["volume_state_raw"], dtype=np.float32).reshape(
+            trajectory.frames, trajectory.points, trajectory.state_dim
+        )[:, indices]
+        volume_fluid = np.asarray(handle["volume_fluid_mask"], dtype=np.uint8).reshape(
+            trajectory.frames, trajectory.points
+        )[:, indices].astype(bool)
+        surface_flat = np.asarray(handle["surface_mask_flat"], dtype=np.uint8)[:, indices].astype(bool)
+        surface_state = np.asarray(handle["surface_state_raw"], dtype=np.float32).reshape(
+            trajectory.frames, trajectory.points, trajectory.state_dim
+        )[:, indices]
         base_weight = np.asarray(handle["loss_weight"], dtype=np.float32)[indices]
+    state_mask = valid
+    volume_mask = volume_fluid & ~surface_flat & np.isfinite(volume_state).all(axis=-1)
+    surface_mask = surface_flat & np.isfinite(surface_state).all(axis=-1)
     loss_mask = valid & fluid
     state = np.zeros_like(raw_state, dtype=np.float32)
-    state[loss_mask] = normalizer.encode(
-        raw_state[loss_mask], u_ref_m_per_s=trajectory.speed_m_per_s
+    state[state_mask] = normalizer.encode(
+        raw_state[state_mask], u_ref_m_per_s=trajectory.speed_m_per_s
+    )
+    vol = np.zeros_like(volume_state, dtype=np.float32)
+    vol[volume_mask] = normalizer.encode(
+        volume_state[volume_mask], u_ref_m_per_s=trajectory.speed_m_per_s
+    )
+    sur = np.zeros_like(surface_state, dtype=np.float32)
+    sur[surface_mask] = normalizer.encode(
+        surface_state[surface_mask], u_ref_m_per_s=trajectory.speed_m_per_s
     )
     return {
         "query_xyz": np.ascontiguousarray(query_xyz),
         "static_fx": np.ascontiguousarray(static_fx),
         "boundary_feat": np.ascontiguousarray(boundary_feat),
         "state": np.ascontiguousarray(state),
+        "state_mask": np.ascontiguousarray(state_mask),
+        "volume_state": np.ascontiguousarray(vol),
+        "volume_mask": np.ascontiguousarray(volume_mask),
+        "surface_state": np.ascontiguousarray(sur),
+        "surface_mask": np.ascontiguousarray(surface_mask),
         "loss_mask": np.ascontiguousarray(loss_mask),
-        "loss_weight": np.ascontiguousarray(
-            np.where(loss_mask, base_weight[None, :], 0.0).astype(np.float32)
-        ),
+        "loss_weight": np.ascontiguousarray(base_weight.astype(np.float32)),
     }
 
 
@@ -163,8 +199,13 @@ class DiskTrajectoryCache:
                 "static_fx": (trajectory.frames, trajectory.points, 11),
                 "boundary_feat": (trajectory.frames - 1, trajectory.points, 8),
                 "state": (trajectory.frames, trajectory.points, trajectory.state_dim),
+                "state_mask": (trajectory.frames, trajectory.points),
+                "volume_state": (trajectory.frames, trajectory.points, trajectory.state_dim),
+                "volume_mask": (trajectory.frames, trajectory.points),
+                "surface_state": (trajectory.frames, trajectory.points, trajectory.state_dim),
+                "surface_mask": (trajectory.frames, trajectory.points),
                 "loss_mask": (trajectory.frames, trajectory.points),
-                "loss_weight": (trajectory.frames, trajectory.points),
+                "loss_weight": (trajectory.points,),
             }
             for name, shape in expected_shapes.items():
                 if cached[name].shape != shape:

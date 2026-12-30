@@ -117,66 +117,96 @@ def channel_weighted_masked_mse(
     return torch.mean(torch.sum(per_sample * w.view(1, -1), dim=-1) / w_sum)
 
 
-def rel_vp_loss(
+LOSS_C_MODES = frozenset(
+    {
+        "balanced_rel_l2",
+        "balanced",
+        "lossc",
+        "loss_c",
+        "rel_vp",
+        "relvp",
+        "relative_vp",
+    }
+)
+
+
+def _norm_stats(
+    mean: torch.Tensor | Sequence[float],
+    std: torch.Tensor | Sequence[float],
+    ref: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    mean_t = torch.as_tensor(mean, device=ref.device, dtype=ref.dtype).reshape(1, 1, -1)
+    std_t = torch.as_tensor(std, device=ref.device, dtype=ref.dtype).reshape(1, 1, -1)
+    if mean_t.shape[-1] != ref.shape[-1] or std_t.shape[-1] != ref.shape[-1]:
+        raise ValueError(
+            f"normalizer mean/std length {mean_t.shape[-1]}/{std_t.shape[-1]} "
+            f"!= channels {ref.shape[-1]}"
+        )
+    return mean_t, std_t
+
+
+def relative_l2_breakdown(
     prediction: torch.Tensor,
     target: torch.Tensor,
     mask: torch.Tensor,
     weight: torch.Tensor,
+    mean: torch.Tensor | Sequence[float],
+    std: torch.Tensor | Sequence[float],
     *,
-    alpha: float = 1.0,
-    beta: float = 1.0,
-    eps: float = 1.0e-12,
-) -> torch.Tensor:
-    """``(α·relL2(vel) + β·relL2(p)) / (α+β)`` — aligned with table V/P metrics."""
-    if prediction.shape[-1] < 4:
-        raise ValueError(f"rel_vp_loss expects >=4 channels, got {prediction.shape[-1]}")
-    a = float(alpha)
-    b = float(beta)
-    if a < 0 or b < 0 or (a + b) <= 0:
-        raise ValueError(f"rel_vp alpha/beta must be >=0 and sum>0, got {a}, {b}")
-    l_v = weighted_relative_l2(
-        prediction[..., :3], target[..., :3], mask, weight, eps=eps
-    ).mean()
-    l_p = weighted_relative_l2(
-        prediction[..., 3:4], target[..., 3:4], mask, weight, eps=eps
-    ).mean()
-    return (a * l_v + b * l_p) / (a + b)
+    eps: float = 1.0e-8,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Denorm z-score → nondim (u/U∞, p/U∞²), then Rel-L2 groups.
+
+    Returns per-sample ``[B]`` tensors ``(velocity, pressure, overall, balanced)``.
+    ``balanced`` is Loss C: ``0.5 * velocity + 0.5 * pressure``.
+    Same caliber as baseline ``relative_l2_breakdown_torch``.
+    """
+    if prediction.shape != target.shape or prediction.ndim != 3:
+        raise ValueError("prediction and target must share [B,N,C]")
+    mean_t, std_t = _norm_stats(mean, std, prediction)
+    pred_phys = prediction * std_t + mean_t
+    tgt_phys = target * std_t + mean_t
+    active = (weight.to(prediction.dtype) * mask.to(prediction.dtype)).unsqueeze(-1)
+
+    def group_error(pred_g: torch.Tensor, tgt_g: torch.Tensor) -> torch.Tensor:
+        num = (active * (pred_g - tgt_g)).square().sum(dim=(1, 2))
+        den = (active * tgt_g).square().sum(dim=(1, 2))
+        return torch.sqrt(num / den.clamp_min(eps))
+
+    velocity = group_error(pred_phys[..., :3], tgt_phys[..., :3])
+    pressure = group_error(pred_phys[..., 3:], tgt_phys[..., 3:])
+    overall = group_error(pred_phys, tgt_phys)
+    return velocity, pressure, overall, 0.5 * velocity + 0.5 * pressure
 
 
-def balanced_relative_l2_loss(
+def balanced_relative_l2(
     prediction: torch.Tensor,
     target: torch.Tensor,
     mask: torch.Tensor,
     weight: torch.Tensor,
+    mean: torch.Tensor | Sequence[float],
+    std: torch.Tensor | Sequence[float],
     *,
-    norm_mean: Sequence[float] | torch.Tensor | None = None,
-    norm_std: Sequence[float] | torch.Tensor | None = None,
     alpha: float = 1.0,
     beta: float = 1.0,
     eps: float = 1.0e-8,
 ) -> torch.Tensor:
-    """Nondimensional balanced velocity/pressure Rel-L2 (Loss C).
+    """Loss C on nondim fields: ``(α·RelL2(vel) + β·RelL2(p)) / (α+β)``.
 
-    When ``norm_mean`` and ``norm_std`` are provided, undoes z-score scaling
-    back to nondimensional ``(u/U_inf, p/U_inf^2)`` before computing
-    ``(alpha * RelL2(vel) + beta * RelL2(p)) / (alpha + beta)``.
+    Default α=β=1 is ``0.5·vel + 0.5·p``, matching baseline ``balanced_relative_l2``.
+    Inputs are z-scored; mean/std undo that to dimensionless u*, p*.
+    Returns per-sample ``[B]``.
     """
-    pred_eval = prediction
-    tgt_eval = target
-    if norm_mean is not None and norm_std is not None:
-        mean_t = torch.as_tensor(norm_mean, device=prediction.device, dtype=prediction.dtype).reshape(1, 1, -1)
-        std_t = torch.as_tensor(norm_std, device=prediction.device, dtype=prediction.dtype).reshape(1, 1, -1)
-        pred_eval = prediction * std_t + mean_t
-        tgt_eval = target * std_t + mean_t
-    return rel_vp_loss(
-        pred_eval,
-        tgt_eval,
-        mask,
-        weight,
-        alpha=alpha,
-        beta=beta,
-        eps=eps,
+    a = float(alpha)
+    b = float(beta)
+    if a < 0 or b < 0 or (a + b) <= 0:
+        raise ValueError(f"Loss C alpha/beta must be >=0 and sum>0, got {a}, {b}")
+    velocity, pressure, _overall, balanced = relative_l2_breakdown(
+        prediction, target, mask, weight, mean, std, eps=eps
     )
+    if abs(a - 1.0) < 1.0e-12 and abs(b - 1.0) < 1.0e-12:
+        return balanced
+    return (a * velocity + b * pressure) / (a + b)
 
 
 def supervision_loss(
@@ -189,8 +219,8 @@ def supervision_loss(
     channel_weights: Sequence[float] | None = None,
     rel_vp_alpha: float = 1.0,
     rel_vp_beta: float = 1.0,
-    norm_mean: Sequence[float] | torch.Tensor | None = None,
-    norm_std: Sequence[float] | torch.Tensor | None = None,
+    norm_mean: torch.Tensor | Sequence[float] | None = None,
+    norm_std: torch.Tensor | Sequence[float] | None = None,
 ) -> torch.Tensor:
     """Train/eval supervision used by TemporalTransolver CFD training."""
     mode = str(loss_mode or "mse").strip().lower()
@@ -200,29 +230,49 @@ def supervision_loss(
         return channel_weighted_masked_mse(
             prediction, target, mask, weight, channel_weights
         )
-    if mode in ("rel_vp", "relvp", "relative_vp"):
-        return rel_vp_loss(
+    if mode in LOSS_C_MODES:
+        if norm_mean is None or norm_std is None:
+            raise ValueError(
+                f"train_loss_mode={mode!r} is Loss C and requires normalizer mean/std "
+                "(denorm z-score → nondim before Rel-L2)"
+            )
+        return balanced_relative_l2(
             prediction,
             target,
             mask,
             weight,
+            norm_mean,
+            norm_std,
             alpha=rel_vp_alpha,
             beta=rel_vp_beta,
-        )
-    if mode in ("balanced_rel_l2", "balanced", "lossc", "loss_c"):
-        return balanced_relative_l2_loss(
-            prediction,
-            target,
-            mask,
-            weight,
-            norm_mean=norm_mean,
-            norm_std=norm_std,
-            alpha=rel_vp_alpha,
-            beta=rel_vp_beta,
-        )
+        ).mean()
     raise ValueError(
-        f"unknown train loss_mode={loss_mode!r}; use mse|rel_vp|balanced_rel_l2"
+        f"unknown train loss_mode={loss_mode!r}; use mse|balanced_rel_l2"
     )
+
+
+def balanced_relative_l2_loss(
+    prediction: torch.Tensor,
+    target: torch.Tensor,
+    mask: torch.Tensor,
+    weight: torch.Tensor,
+    *,
+    mean: torch.Tensor | Sequence[float],
+    std: torch.Tensor | Sequence[float],
+    eps_u: float = 1.0e-8,
+    eps_p: float = 1.0e-8,
+    surface_mask: torch.Tensor | None = None,
+    surface_weight: float = 1.0,
+) -> torch.Tensor:
+    """Compatibility wrapper → node10-base Loss C (single-mask 0.5 Eu+0.5 Ep).
+
+    ``surface_mask`` / ``surface_weight`` / separate eps_u/eps_p are IGNORED.
+    Kept only so old call sites do not silently use vol+surf sum.
+    """
+    del surface_mask, surface_weight, eps_u, eps_p
+    return balanced_relative_l2(
+        prediction, target, mask, weight, mean, std
+    ).mean()
 
 
 def run_one_step_epoch(

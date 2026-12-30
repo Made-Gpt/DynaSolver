@@ -165,9 +165,20 @@ def build_lattice_graph(
     a real row; we do the same (the ghost row is zero, and a self-loop edge is
     added so the GNN's scatter sees ``N + 1`` rows).
     """
+    expected_nodes = int(np.prod(grid))
+    cache_file = cache
     if cache.is_file():
         with np.load(cache) as data:
-            return {name: data[name] for name in data.files}
+            cached = {name: data[name] for name in data.files}
+        if int(cached.get("nodes", -1)) == expected_nodes:
+            return cached
+        # Cache was built for a different lattice: use a grid-specific file.
+        cache_file = cache.with_name(
+            f"{cache.stem}_grid{grid[0]}x{grid[1]}x{grid[2]}_n{expected_nodes}.npz"
+        )
+        if cache_file.is_file():
+            with np.load(cache_file) as data:
+                return {name: data[name] for name in data.files}
     from scipy.spatial import cKDTree
 
     axes = [np.linspace(0.0, 1.0, size) for size in grid]
@@ -195,9 +206,9 @@ def build_lattice_graph(
     clusters_mask = (clusters >= 0).astype(np.int64)
     clusters[clusters < 0] = nodes  # ghost node index, exactly like the official collate
 
-    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
-        cache, edges=edges, clusters=clusters, clusters_mask=clusters_mask, nodes=nodes
+        cache_file, edges=edges, clusters=clusters, clusters_mask=clusters_mask, nodes=nodes
     )
     return {
         "edges": edges,

@@ -60,6 +60,26 @@ class PersistentTrajectoryRecord:
     transition_time_indices: tuple[int, ...] | None = None
 
 
+def _resolve_hdf5_path(manifest_path: Path, raw_path: str) -> Path:
+    p = Path(raw_path)
+    if p.is_file():
+        return p
+    base = manifest_path.resolve().parent
+    if not p.is_absolute():
+        cand = base / p
+        if cand.is_file():
+            return cand
+        return cand
+    # Fallback: remap legacy absolute paths ending in datasets/<robot>/<file>.h5
+    parts = p.parts
+    if "datasets" in parts:
+        idx = parts.index("datasets")
+        cand = base.joinpath(*parts[idx:])
+        if cand.is_file():
+            return cand
+    return p
+
+
 def _records(manifest: str | Path, split: str) -> list[PersistentTrajectoryRecord]:
     payload = json.loads(Path(manifest).read_text(encoding="utf-8"))
     records: list[PersistentTrajectoryRecord] = []
@@ -70,7 +90,7 @@ def _records(manifest: str | Path, split: str) -> list[PersistentTrajectoryRecor
             PersistentTrajectoryRecord(
                 trajectory_id=str(entry["trajectory_id"]),
                 split=str(entry["split"]),
-                hdf5_path=Path(entry["hdf5_path"]),
+                hdf5_path=_resolve_hdf5_path(Path(manifest), str(entry["hdf5_path"])),
                 speed_m_per_s=float(entry.get("speed_m_per_s") or 8.0),
                 volume_points=int(entry["points"]),
                 surface_points=int(entry.get("surface_point_count") or 0),
@@ -424,8 +444,17 @@ class PersistentGraphDataset(Dataset):
             "valid": np.asarray(handle["valid_mask"], dtype=bool),
             "static": np.asarray(handle["static_fx"], dtype=np.float32),
             "boundary": np.asarray(handle["boundary_feat"], dtype=np.float32),
-            "surface": np.asarray(handle["surface_mask"], dtype=bool),
+            "surface": np.asarray(handle["surface_mask_flat"], dtype=bool),
             "loss_weight": np.asarray(handle["loss_weight"], dtype=np.float32),
+            "volume_state": np.asarray(handle["volume_state_raw"], dtype=np.float32).reshape(
+                record.frames, record.volume_points, 4
+            ),
+            "volume_fluid": np.asarray(handle["volume_fluid_mask"], dtype=np.uint8).reshape(
+                record.frames, record.volume_points
+            ).astype(bool),
+            "surface_state": np.asarray(handle["surface_state_raw"], dtype=np.float32).reshape(
+                record.frames, record.volume_points, 4
+            ),
         }
         self._payload_put(record.trajectory_id, payload)
         return payload
@@ -518,6 +547,25 @@ class PersistentGraphDataset(Dataset):
         target_norm = np.asarray(self.normalizer.encode(safe_target, u_ref_m_per_s=speed), dtype=np.float32)
         target_norm[~target_valid] = 0.0
 
+        # Senior split supervision: volume = fluid & ~surface & finite,
+        # surface = surface & finite.  Never shared.
+        surface_t1 = arrays["surface"][t1, :n]
+        volume_state_t1 = arrays["volume_state"][t1, :n]
+        volume_fluid_t1 = arrays["volume_fluid"][t1, :n]
+        surface_state_t1 = arrays["surface_state"][t1, :n]
+        volume_mask = volume_fluid_t1 & ~surface_t1 & np.isfinite(volume_state_t1).all(axis=-1)
+        surface_mask = surface_t1 & np.isfinite(surface_state_t1).all(axis=-1)
+        volume_target = np.zeros_like(volume_state_t1, dtype=np.float32)
+        surface_target = np.zeros_like(surface_state_t1, dtype=np.float32)
+        if volume_mask.any():
+            volume_target[volume_mask] = self.normalizer.encode(
+                volume_state_t1[volume_mask], u_ref_m_per_s=speed
+            )
+        if surface_mask.any():
+            surface_target[surface_mask] = self.normalizer.encode(
+                surface_state_t1[surface_mask], u_ref_m_per_s=speed
+            )
+
         boundary = np.asarray(arrays["boundary"][t, :n], dtype=np.float32)
         if self.drop_boundary:
             boundary = np.zeros_like(boundary)
@@ -533,10 +581,13 @@ class PersistentGraphDataset(Dataset):
             "target_state": torch.from_numpy(np.ascontiguousarray(target_norm)),
             "target_mask": torch.from_numpy(np.ascontiguousarray(target_valid)),
             "weight": torch.from_numpy(np.ascontiguousarray(weight)),
+            "volume_target": torch.from_numpy(np.ascontiguousarray(volume_target)),
+            "volume_mask": torch.from_numpy(np.ascontiguousarray(volume_mask)),
+            "surface_target": torch.from_numpy(np.ascontiguousarray(surface_target)),
+            "surface_mask": torch.from_numpy(np.ascontiguousarray(surface_mask)),
             "static_fx": torch.from_numpy(np.ascontiguousarray(arrays["static"][t1, :n])),
             "boundary_feat": torch.from_numpy(np.ascontiguousarray(boundary)),
             "node_type": torch.from_numpy(np.ascontiguousarray(node_type)),
-            "surface_mask": torch.from_numpy(np.ascontiguousarray(surface)),
             "volume_count": int((~surface).sum()),
             "surface_count": int(surface.sum()),
             "time_index": t,

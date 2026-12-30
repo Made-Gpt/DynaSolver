@@ -74,8 +74,16 @@ class WaterLilyDPOT(nn.Module):
         super().__init__()
         nx, ny, nz = (int(v) for v in grid)
         self.grid = (nx, ny, nz)
-        self.cube = int(cube or max(nx, ny, nz))
         self.patch_size = int(patch_size)
+        if self.patch_size < 1:
+            raise ValueError("patch_size must be >= 1")
+        if cube:
+            self.cube = int(cube)
+        else:
+            # Cubic patch grid that covers the largest axis and stays divisible
+            # by patch_size (e.g. 52 -> 54 for patch_size=6).
+            largest = max(nx, ny, nz)
+            self.cube = ((largest + self.patch_size - 1) // self.patch_size) * self.patch_size
         self.in_channels = int(in_channels)
         self.out_channels = int(out_channels)
         self.residual = bool(residual)
@@ -156,10 +164,10 @@ class WaterLilyDPOT(nn.Module):
 
 
 def build_waterlily_dpot(**overrides) -> nn.Module:
-    """DPOT-3D sized for our 18x18x36 lattice."""
+    """DPOT-3D with a cube auto-derived from the data grid."""
     kwargs = {
         "grid": (18, 18, 36),
-        "cube": 36,
+        "cube": None,
         "patch_size": 6,
         "in_channels": 16,
         "out_channels": 4,

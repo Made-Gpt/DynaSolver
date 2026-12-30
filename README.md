@@ -188,6 +188,9 @@ python scripts/download_checkpoints.py --all --out-dir "${DATA_DIR}/checkpoints"
 ### DynaSolver
 
 ```bash
+# Single-trajectory quick demo (downloads 1 test case + pretrained DynaSolver)
+python scripts/demo.py --device cuda --steps 49
+
 # Evaluate pretrained DynaSolver on RoboCFD-4D Base
 bash scripts/dynasolver/eval_base.sh
 

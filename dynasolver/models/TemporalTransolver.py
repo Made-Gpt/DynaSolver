@@ -7,7 +7,10 @@ from typing import Mapping, Sequence
 
 import torch
 import torch.nn as nn
-from timm.models.layers import trunc_normal_
+try:
+    from timm.layers import trunc_normal_
+except ImportError:
+    from timm.models.layers import trunc_normal_
 
 from layers.Long_Flow_Memory import init_memory
 from layers.Temporal_Physics_Block import (

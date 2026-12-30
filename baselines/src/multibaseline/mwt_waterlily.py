@@ -37,6 +37,11 @@ from .official_backends import build_official_mwt3d
 #: The multiwavelet decomposition halves both transformed axes per level, so they
 #: are padded to the next power of two above 18.
 DEFAULT_PAD_TO = 32
+
+
+def _next_pow2(value: int) -> int:
+    value = max(int(value), 1)
+    return 1 << (value - 1).bit_length()
 #: configs/controlled_cylinder/mwt.yaml
 DEFAULT_HYPERPARAMS = dict(k=3, alpha=5, c=4, nCZ=4, L=0, base="legendre")
 
@@ -66,8 +71,12 @@ class WaterLilyMWT(nn.Module):
         self.model_name = "mwt_res" if self.residual else "mwt"
         self.mesh_shape = self.grid
 
-        self.padded_h = int(pad_to) if int(pad_to) >= g0 else g0
-        self.padded_w = int(pad_to) if int(pad_to) >= g1 else g1
+        # The vendor decomposes both transformed axes jointly with
+        # ns = floor(log2(Nx)) levels, so they must be the *same* power of
+        # two: pad X and Y to max(next_pow2(X), next_pow2(Y)).
+        padded = max(int(pad_to), _next_pow2(g0), _next_pow2(g1))
+        self.padded_h = padded
+        self.padded_w = padded
         for size, tag in ((self.padded_h, "X/H"), (self.padded_w, "Y/W")):
             if size & (size - 1):
                 raise ValueError(

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import copy
 import csv
 import json
@@ -18,10 +17,12 @@ import yaml
 from torch.utils.data import DataLoader
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PKG_ROOT = REPO_ROOT / "dynasolver"
-for _p in (REPO_ROOT, PKG_ROOT):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+_DS_DIR = REPO_ROOT / "dynasolver"
+for _p in (str(REPO_ROOT), str(_DS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from data_provider.dynamic_cfd import (
     SPLITS,
@@ -39,6 +40,8 @@ from data_provider.temporal_cfd import (
 )
 from layers.Temporal_Physics_Block import CrossStepHistCache
 from dynamic_cfd.training import (
+    LOSS_C_MODES,
+    relative_l2_breakdown,
     supervision_loss,
     weighted_masked_mse,
     weighted_relative_l2,
@@ -97,10 +100,8 @@ _VALID_SELECTION_METRICS = frozenset(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Train DynaSolver (TemporalTransolver) on dynamic-boundary 4D CFD trajectories"
-    )
-    parser.add_argument("--config", type=Path, required=True, help="Experiment YAML config")
+    parser = argparse.ArgumentParser(description="Train Temporal Transolver on 16-wind CFD windows")
+    parser.add_argument("--config", type=Path, required=True, help="temporal_*.yaml")
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--seed", type=int)
@@ -347,17 +348,7 @@ def load_config(path: Path) -> dict:
     payload = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("config must be a mapping")
-
-    def _expand(obj):
-        if isinstance(obj, dict):
-            return {k: _expand(v) for k, v in obj.items()}
-        if isinstance(obj, list):
-            return [_expand(v) for v in obj]
-        if isinstance(obj, str):
-            return os.path.expandvars(obj)
-        return obj
-
-    return _expand(payload)
+    return payload
 
 
 def seed_everything(seed: int) -> None:
@@ -453,7 +444,7 @@ def build_experiment_snapshot(
     manifest: Path,
     output_dir: Path,
     seed: int,
-    points: int,
+    points: int | None,
     epochs: int,
     batch_size: int,
     lr: float,
@@ -474,7 +465,7 @@ def build_experiment_snapshot(
             "manifest": str(manifest.resolve()),
             "output_dir": str(output_dir.resolve()),
             "seed": int(seed),
-            "points": int(points),
+            "points": None if points is None else int(points),
             "epochs": int(epochs),
             "batch_size": int(batch_size),
             "lr": float(lr),
@@ -613,7 +604,7 @@ def validate_resume_compatibility(
     *,
     manifest: Path,
     seed: int,
-    points: int,
+    points: int | None,
     experiment: dict[str, Any] | None = None,
 ) -> None:
     """Reject resume when identity / architecture / training knobs disagree."""
@@ -639,16 +630,24 @@ def validate_resume_compatibility(
     expected = {
         "manifest": _as_resolved_path(manifest),
         "seed": int(seed),
-        "points": int(points),
+        "points": None if points is None else int(points),
     }
     for key in _RESUME_IDENTITY_KEYS:
         got = ckpt_resolved.get(key, run_manifest.get(key))
-        if got is None:
+        if got is None and expected[key] is not None:
             raise ValueError(f"resume checkpoint missing identity field {key!r}")
         if key == "manifest":
+            if got is None:
+                raise ValueError(f"resume checkpoint missing identity field {key!r}")
             if _as_resolved_path(got) != expected[key]:
                 raise ValueError(
                     f"resume manifest mismatch: checkpoint={got!r} current={expected[key]!r}"
+                )
+        elif key == "points":
+            got_pts = None if got in (None, "native", "all") else int(got)
+            if got_pts != expected[key]:
+                raise ValueError(
+                    f"resume points mismatch: checkpoint={got!r} current={expected[key]!r}"
                 )
         elif int(got) != int(expected[key]):
             raise ValueError(
@@ -810,10 +809,15 @@ def batch_to_device(
         "future_boundary_feat",
         "future_loss_weight",
         "surface_mask",
+        "future_surface_mask",
     )
     for key in keys:
         if key in batch:
-            dtype = torch.bool if key == "surface_mask" else torch.float32
+            dtype = (
+                torch.bool
+                if key in ("surface_mask", "future_surface_mask")
+                else torch.float32
+            )
             out[key] = batch[key].to(device=device, dtype=dtype, non_blocking=non_blocking)
     return out
 
@@ -1104,6 +1108,59 @@ def _phase_timing_finish(state: dict[str, Any]) -> dict[str, float]:
     }
 
 
+def _iter_loader_data_timed(loader: DataLoader):
+    """Yield ``(batch, data_time_s)`` where data_time is ``next(loader)`` wait."""
+    it = iter(loader)
+    while True:
+        t0 = time.perf_counter()
+        try:
+            batch = next(it)
+        except StopIteration:
+            break
+        yield batch, float(time.perf_counter() - t0)
+
+
+def _finalize_step_timing_metrics(
+    *,
+    n_steps: int,
+    data_time_s: float,
+    compute_cuda_ms: float,
+    n_avg_steps: int,
+    data_time_s_avg: float,
+    compute_cuda_ms_avg: float,
+) -> dict[str, float]:
+    """Professional per-epoch step timing (DataLoader vs pure compute).
+
+    ``*_per_step`` / ``steps_per_s`` exclude the first step (warmup). Totals
+    always include every step. ``compute_cuda_ms`` is CUDA Event time after H2D
+    sync through the end of the step body (fwd/bwd/optim + metric extraction;
+    CPU fallback: wall ms).
+
+    ``steps_per_s`` is a *serial* data+compute proxy (sum of the two), not wall
+    throughput under DataLoader prefetch overlap — for wall rate use
+    ``n_steps / train_wall_s`` from the phase timer.
+    """
+    out: dict[str, float] = {
+        "n_steps": float(n_steps),
+        "data_time_s": float(data_time_s),
+        "compute_cuda_ms": float(compute_cuda_ms),
+    }
+    if n_avg_steps > 0:
+        data_ms = (data_time_s_avg / n_avg_steps) * 1000.0
+        compute_ms = compute_cuda_ms_avg / n_avg_steps
+        pipeline_s = data_time_s_avg + compute_cuda_ms_avg / 1000.0
+        out["data_ms_per_step"] = float(data_ms)
+        out["compute_ms_per_step"] = float(compute_ms)
+        out["steps_per_s"] = float(n_avg_steps / max(pipeline_s, 1e-12))
+        out["timing_avg_steps"] = float(n_avg_steps)
+    else:
+        out["data_ms_per_step"] = float("nan")
+        out["compute_ms_per_step"] = float("nan")
+        out["steps_per_s"] = float("nan")
+        out["timing_avg_steps"] = 0.0
+    return out
+
+
 ROLLOUT_REPORT_DEPTHS: tuple[int, ...] = (1, 4, 10, 25, 50, 100)
 
 
@@ -1136,7 +1193,7 @@ def run_epoch(
     history_frames: int | None = None,
     parallel_causal_tf: bool = False,
     position_loss_weights: Sequence[float] | None = None,
-    train_loss_mode: str = "mse",
+    train_loss_mode: str = "balanced_rel_l2",
     channel_loss_weights: Sequence[float] | None = None,
     rel_vp_alpha: float = 1.0,
     rel_vp_beta: float = 1.0,
@@ -1170,7 +1227,8 @@ def run_epoch(
     clean GT windows vs lagged clip-local replay hist (GT_0→Ŷ1→…→Ŷ_{W-1} from
     ``replay_model`` under eval/no_grad/detach). Both supervise the same GT
     next-state targets; one forward+backward per sample. ``replay_prob`` is the
-    per-sample replay chance (epoch-1 callers should pass 0).
+    per-sample replay chance (epoch-1 callers should pass 0). Teacher rolls only
+    the selected subset (then scatters back); non-selected clips keep GT hist.
 
     If ``clip_replay_horizon`` > model ``window_frames`` (e.g. W=4, H=5), train
     clips are length H: teacher rolls GT0→Ŷ1→…→Ŷ_{H-1}; student Pass A on
@@ -1187,8 +1245,9 @@ def run_epoch(
     ``parallel_causal_tf``: one forward over a fixed W-clip producing all-position
     residuals; optional ``position_loss_weights`` (default uniform).
 
-    ``train_loss_mode``: ``mse`` (optional ``channel_loss_weights``) or ``rel_vp``
-    (``rel_vp_alpha`` / ``rel_vp_beta`` on joint-velocity / pressure relative L2).
+    ``train_loss_mode``: Loss C ``balanced_rel_l2`` (node10-base: denorm then
+    ``0.5·Eu+0.5·Ep`` on full fluid mask; pass ``norm_mean``/``norm_std``).
+    Z-score MSE loss is banned.
     """
     train = optimizer is not None
     model.train(train)
@@ -1197,9 +1256,25 @@ def run_epoch(
     unroll_steps = max(int(unroll_steps), 1)
     pf_loss_weight = float(pf_loss_weight)
 
+    def _surf_at(
+        surf_full: torch.Tensor | None, index: int
+    ) -> torch.Tensor | None:
+        if surf_full is None:
+            return None
+        if surf_full.ndim >= 3:
+            t = int(surf_full.shape[1])
+            return surf_full[:, min(max(index, 0), t - 1)]
+        return surf_full
+
     def _sup(
-        pred: torch.Tensor, tgt: torch.Tensor, mk: torch.Tensor, wt: torch.Tensor
+        pred: torch.Tensor,
+        tgt: torch.Tensor,
+        mk: torch.Tensor,
+        wt: torch.Tensor,
+        surf: torch.Tensor | None = None,
     ) -> torch.Tensor:
+        # surf ignored: Loss C is single-mask (node10 base), not L_vol+L_surf.
+        del surf
         return supervision_loss(
             pred,
             tgt,
@@ -1212,6 +1287,17 @@ def run_epoch(
             norm_mean=norm_mean,
             norm_std=norm_std,
         )
+
+    def _rel_c(
+        pred: torch.Tensor, tgt: torch.Tensor, mk: torch.Tensor, wt: torch.Tensor
+    ) -> torch.Tensor:
+        """Logged Rel-L2 = Loss C (nondim balanced); z-score Rel-L2 banned."""
+        if norm_mean is None or norm_std is None:
+            raise RuntimeError("Loss C logging requires norm_mean/norm_std")
+        _vel, _pres, _overall, balanced = relative_l2_breakdown(
+            pred, tgt, mk, wt, norm_mean, norm_std
+        )
+        return balanced.mean()
     # Stream AR: always closed-loop writeback; never last-only no_grad path.
     if ar_stream:
         if not train:
@@ -1247,9 +1333,51 @@ def run_epoch(
     # parallel_causal_tf ~47GiB/graph at B=2; a second batch OOMs ~80GB.
     _prev_grad_enabled = torch.is_grad_enabled()
     torch.set_grad_enabled(bool(train))
+    # Professional step timing: DataLoader wait vs post-H2D compute.
+    _timing_warmup_steps = 1
+    _n_steps = 0
+    _data_time_s = 0.0
+    _compute_cuda_ms = 0.0
+    _n_avg_steps = 0
+    _data_time_s_avg = 0.0
+    _compute_cuda_ms_avg = 0.0
+    _step_cuda_start: torch.cuda.Event | None = None
+    _step_cuda_end: torch.cuda.Event | None = None
+    _step_comp_wall0 = 0.0
+    if device.type == "cuda":
+        _step_cuda_start = torch.cuda.Event(enable_timing=True)
+        _step_cuda_end = torch.cuda.Event(enable_timing=True)
+
+    def _start_step_compute() -> None:
+        nonlocal _step_comp_wall0
+        if device.type == "cuda":
+            assert _step_cuda_start is not None
+            torch.cuda.synchronize(device)
+            _step_cuda_start.record()
+        _step_comp_wall0 = time.perf_counter()
+
+    def _finish_step_timing(step_data_s: float) -> None:
+        nonlocal _n_steps, _data_time_s, _compute_cuda_ms
+        nonlocal _n_avg_steps, _data_time_s_avg, _compute_cuda_ms_avg
+        if device.type == "cuda":
+            assert _step_cuda_start is not None and _step_cuda_end is not None
+            _step_cuda_end.record()
+            torch.cuda.synchronize(device)
+            step_ms = float(_step_cuda_start.elapsed_time(_step_cuda_end))
+        else:
+            step_ms = (time.perf_counter() - _step_comp_wall0) * 1000.0
+        _n_steps += 1
+        _data_time_s += float(step_data_s)
+        _compute_cuda_ms += step_ms
+        if _n_steps > _timing_warmup_steps:
+            _n_avg_steps += 1
+            _data_time_s_avg += float(step_data_s)
+            _compute_cuda_ms_avg += step_ms
+
     try:
-        for batch in loader:
+        for batch, step_data_s in _iter_loader_data_timed(loader):
             tensors = batch_to_device(batch, device, non_blocking=pin_memory)
+            _start_step_compute()
             state = tensors["state"]
             static = tensors["static_fx"]
             boundary = tensors["boundary_feat"]
@@ -1313,7 +1441,10 @@ def run_epoch(
                 if lam_sum <= 0:
                     raise ValueError("position_loss_weights must sum to > 0")
 
-                surf_full = tensors.get("surface_mask")
+                # Prefer target-time surface masks for Loss C region split.
+                surf_full = tensors.get("future_surface_mask")
+                if surf_full is None:
+                    surf_full = tensors.get("surface_mask")
 
                 def _slice_surf(
                     start: int, length: int
@@ -1372,7 +1503,13 @@ def run_epoch(
                         mk = (wt > 0).to(dtype=wt.dtype)
                         step_losses_b.append(
                             lambdas[k]
-                            * _sup(preds_b[:, k], targets[:, k], mk, wt)
+                            * _sup(
+                                preds_b[:, k],
+                                targets[:, k],
+                                mk,
+                                wt,
+                                _surf_at(surf_full, k),
+                            )
                         )
                     return torch.stack(step_losses_b).sum() / lam_sum, preds_b
 
@@ -1392,24 +1529,44 @@ def run_epoch(
 
                 state_train = state
                 replay_frac = 0.0
+                teacher_cuda_ms = 0.0
                 if use_clip_replay:
-                    replay_state = build_clip_replay_state(
-                        replay_model,
-                        state,
-                        static,
-                        boundary,
-                        query,
-                        detach_memory=detach_memory,
-                        parallel_causal_tf=True,
-                        surface_mask=surf_full,
-                    )
+                    # Original sample-level mix: select first, teacher only on
+                    # selected clips, then scatter-mix with GT hist.
                     batch_size = int(state.shape[0])
                     use_replay = (
                         torch.rand(batch_size, device=state.device) < float(replay_prob)
                     )
                     replay_frac = float(use_replay.float().mean().item())
-                    mask = use_replay.view(batch_size, 1, 1, 1)
-                    state_train = torch.where(mask, replay_state, state)
+                    if bool(use_replay.any().item()):
+                        idx = use_replay.nonzero(as_tuple=False).squeeze(1)
+                        surf_sub = (
+                            surf_full.index_select(0, idx)
+                            if surf_full is not None
+                            else None
+                        )
+                        timed = bool(state.is_cuda)
+                        if timed:
+                            _tev0 = torch.cuda.Event(enable_timing=True)
+                            _tev1 = torch.cuda.Event(enable_timing=True)
+                            _tev0.record()
+                        with torch.no_grad():
+                            replay_sub = build_clip_replay_state(
+                                replay_model,
+                                state.index_select(0, idx),
+                                static.index_select(0, idx),
+                                boundary.index_select(0, idx),
+                                query.index_select(0, idx),
+                                detach_memory=detach_memory,
+                                parallel_causal_tf=True,
+                                surface_mask=surf_sub,
+                            )
+                        if timed:
+                            _tev1.record()
+                            _tev1.synchronize()
+                            teacher_cuda_ms = float(_tev0.elapsed_time(_tev1))
+                        state_train = state.clone()
+                        state_train.index_copy_(0, idx, replay_sub)
 
                 loss_l5: torch.Tensor | None = None
                 if use_slide:
@@ -1427,7 +1584,13 @@ def run_epoch(
                         wt = future_weight[:, k]
                         mk = (wt > 0).to(dtype=wt.dtype)
                         step_losses_a.append(
-                            _sup(preds_a[:, k], targets[:, k], mk, wt)
+                            _sup(
+                                preds_a[:, k],
+                                targets[:, k],
+                                mk,
+                                wt,
+                                _surf_at(surf_full, k),
+                            )
                         )
                     preds_b = _parallel_forward(
                         state_train[:, 1 : w + 1],
@@ -1440,7 +1603,11 @@ def run_epoch(
                     wt5 = future_weight[:, w]
                     mk5 = (wt5 > 0).to(dtype=wt5.dtype)
                     loss_l5 = _sup(
-                        preds_b[:, -1], targets[:, w], mk5, wt5
+                        preds_b[:, -1],
+                        targets[:, w],
+                        mk5,
+                        wt5,
+                        _surf_at(surf_full, w),
                     )
                     loss_clean_p = (torch.stack(step_losses_a).sum() + loss_l5) / float(
                         w + 1
@@ -1493,23 +1660,11 @@ def run_epoch(
                     pers_mse = weighted_masked_mse(
                         persistence, first_target, mask0, first_weight
                     )
-                    pers_rel = weighted_relative_l2(
-                        persistence, first_target, mask0, first_weight
-                    ).mean()
+                    pers_rel = _rel_c(persistence, first_target, mask0, first_weight)
                     batch_metrics = {
                         "loss": float(loss.detach()),
-                        "loss_step0": float(
-                            weighted_masked_mse(
-                                first_pred, first_target, mask0, first_weight
-                            ).detach()
-                        ),
-                        "relative_l2": float(
-                            weighted_relative_l2(
-                                first_pred, first_target, mask0, first_weight
-                            )
-                            .mean()
-                            .detach()
-                        ),
+                        "loss_step0": float(_sup(first_pred, first_target, mask0, first_weight).detach()),
+                        "relative_l2": float(_rel_c(first_pred, first_target, mask0, first_weight).detach()),
                         "persistence_mse": float(pers_mse),
                         "persistence_relative_l2": float(pers_rel),
                         # Alias for plot_loss_compare source=persistence.
@@ -1522,6 +1677,9 @@ def run_epoch(
                         "clip_replay": float(1.0 if use_clip_replay else 0.0),
                         "replay_prob": float(replay_prob if use_clip_replay else 0.0),
                         "replay_frac": float(replay_frac if use_clip_replay else 0.0),
+                        "teacher_cuda_ms": float(
+                            teacher_cuda_ms if use_clip_replay else 0.0
+                        ),
                         "clip_replay_horizon": float(horizon_cfg or 0.0),
                         "clip_replay_slide": float(1.0 if use_slide else 0.0),
                         "pf_loss_weight": float(
@@ -1555,6 +1713,7 @@ def run_epoch(
                     del loss_noisy_p
                 if loss_l5 is not None:
                     del loss_l5
+                _finish_step_timing(step_data_s)
                 continue
 
             first_target = targets[:, 0]
@@ -1586,8 +1745,13 @@ def run_epoch(
                     surface_mask=tensors.get("surface_mask"),
                 )
                 clean_pred = result_clean["prediction"]
+                surf0 = tensors.get("surface_mask")
                 loss_clean = _sup(
-                    clean_pred, first_target, mask0, first_weight
+                    clean_pred,
+                    first_target,
+                    mask0,
+                    first_weight,
+                    _surf_at(surf0, 0),
                 )
 
             # PF grow/slide from last GT frame (pure PF or after L_clean).
@@ -1616,6 +1780,7 @@ def run_epoch(
                     "surface_volume_asym",
                     "surface_volume_latent",
                     "surface_volume_per_latent",
+                    "unified_latent",
                 )
             )
             pf_cross_cache = CrossStepHistCache() if use_pf_cross_cache else None
@@ -1676,7 +1841,16 @@ def run_epoch(
                 target = targets[:, step]
                 weight = future_weight[:, step]
                 mask = (weight > 0).to(dtype=weight.dtype)
-                step_loss = _sup(pred, target, mask, weight)
+                fut_surf = tensors.get("future_surface_mask")
+                step_loss = _sup(
+                    pred,
+                    target,
+                    mask,
+                    weight,
+                    _surf_at(fut_surf, step)
+                    if fut_surf is not None
+                    else _surf_at(surface_mask_pf, step),
+                )
                 if use_no_grad:
                     step_loss = step_loss.detach()
                 step_losses.append(step_loss.detach() if ar_stream else step_loss)
@@ -1746,11 +1920,11 @@ def run_epoch(
                 first_pred = clean_pred.detach()
             assert first_pred is not None and last_pred is not None
             with torch.no_grad():
-                rel = weighted_relative_l2(first_pred, first_target, mask0, first_weight).mean()
+                rel = _rel_c(first_pred, first_target, mask0, first_weight)
                 channel_mse = _channel_weighted_mse(first_pred, first_target, mask0, first_weight)
                 persistence = tensors["state"][:, -1]
                 pers_mse = weighted_masked_mse(persistence, first_target, mask0, first_weight)
-                pers_rel = weighted_relative_l2(persistence, first_target, mask0, first_weight).mean()
+                pers_rel = _rel_c(persistence, first_target, mask0, first_weight)
                 mask_last = (last_weight > 0).to(last_weight.dtype)
                 batch_metrics = {
                     "loss": float(loss.detach()),
@@ -1785,9 +1959,7 @@ def run_epoch(
                 if len(step_losses) > 1:
                     batch_metrics["loss_step_last"] = float(step_losses[-1].detach())
                     batch_metrics["relative_l2_last"] = float(
-                        weighted_relative_l2(
-                            last_pred, last_target, mask_last, last_weight
-                        ).mean()
+                        _rel_c(last_pred, last_target, mask_last, last_weight)
                     )
                 for name, value in zip(_CHANNEL_NAMES, channel_mse.tolist()):
                     batch_metrics[f"mse_{name}"] = float(value)
@@ -1797,10 +1969,22 @@ def run_epoch(
                 torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
                 optimizer.step()
             _accumulate_metric_dict(totals, counts, batch_metrics, float(first_weight.sum().item()))
+            _finish_step_timing(step_data_s)
     finally:
         torch.set_grad_enabled(_prev_grad_enabled)
 
-    return _finalize_metric_dict(totals, counts)
+    metrics = _finalize_metric_dict(totals, counts)
+    metrics.update(
+        _finalize_step_timing_metrics(
+            n_steps=_n_steps,
+            data_time_s=_data_time_s,
+            compute_cuda_ms=_compute_cuda_ms,
+            n_avg_steps=_n_avg_steps,
+            data_time_s_avg=_data_time_s_avg,
+            compute_cuda_ms_avg=_compute_cuda_ms_avg,
+        )
+    )
+    return metrics
 
 
 @torch.no_grad()
@@ -1814,16 +1998,13 @@ def rollout_temporal_traj(
     keyframe_timeline: Sequence[int] | None = None,
     use_cross_step_cache: bool = True,
     parallel_causal_tf: bool = False,
+    norm_mean: Sequence[float] | torch.Tensor | None = None,
+    norm_std: Sequence[float] | torch.Tensor | None = None,
 ) -> dict[str, Any]:
     """AR over input timeline with growing-prefix windows (no left-pad).
 
-    Timeline ``F[0..K-1]`` (e.g. uniform_20). At input index ``s``:
-      window on ``F`` ending at ``F[s]`` (``s=0 → [F[0]]``);
-      static at next input ``F[s+1]`` for the current slot;
-      write ``ar[F[s+1]] = pred`` and score against GT at input ``t+1``.
-
-    ``parallel_causal_tf``: match Stage-1 TF training by refining all window
-    frames each layer (not last-only). Disables cross-step cache (incompatible).
+    Step metric is Loss C (node10-base): denorm then ``0.5·Eu+0.5·Ep`` on the
+    full fluid mask (NOT vol+surf sum). Channel Rel-L2 in denorm nondim space.
     """
     model.eval()
     window = history_frames + 1
@@ -1852,23 +2033,40 @@ def rollout_temporal_traj(
     valid = torch.as_tensor(traj["valid"], device=device)
     fluid = torch.as_tensor(traj["fluid"], device=device)
 
+    if norm_mean is None or norm_std is None:
+        raise ValueError(
+            "rollout_temporal_traj requires norm_mean/norm_std for Loss C"
+        )
+    mean_t = torch.as_tensor(norm_mean, device=device, dtype=gt.dtype).reshape(1, 1, -1)
+    std_t = torch.as_tensor(norm_std, device=device, dtype=gt.dtype).reshape(1, 1, -1)
+
     ar = gt.clone()
     memory = None
-    asym = str(getattr(model, "branch_mode", "unified")) in (
+    branch = str(getattr(model, "branch_mode", "unified"))
+    asym = branch in (
         "surface_volume_asym",
         "surface_volume_latent",
         "surface_volume_per_latent",
     )
-    # parallel TF refines all frames; CrossStepHistCache is last-only / incompatible.
-    use_cache = bool(use_cross_step_cache) and (not parallel_causal_tf) and (not asym)
+    # parallel TF refines all frames; CrossStepHistCache is last-only / incompatible
+    # with one-shot *_latent stacks (incl. unified_latent, which needs no surface_mask).
+    use_cache = (
+        bool(use_cross_step_cache)
+        and (not parallel_causal_tf)
+        and (not asym)
+        and branch != "unified_latent"
+    )
     cross_cache = CrossStepHistCache() if use_cache else None
     surf_all = None
-    if asym:
-        if "surface_mask" not in traj:
-            raise RuntimeError(f"{getattr(model, 'branch_mode', 'unified')} rollout requires traj['surface_mask']")
+    if "surface_mask" in traj and traj["surface_mask"] is not None:
         surf_all = torch.as_tensor(traj["surface_mask"], device=device, dtype=torch.bool)
+    elif asym:
+        raise RuntimeError(
+            f"{getattr(model, 'branch_mode', 'unified')} rollout requires traj['surface_mask']"
+        )
     mse_list: list[float] = []
     rel_list: list[float] = []
+    overall_list: list[float] = []
     channel_sq = torch.zeros(gt.shape[-1], device=device, dtype=torch.float64)
     channel_tgt = torch.zeros(gt.shape[-1], device=device, dtype=torch.float64)
     weight_sum = 0.0
@@ -1907,6 +2105,9 @@ def rollout_temporal_traj(
         mask = valid[target_t] & fluid[target_t]
         weight = torch.where(mask, base_weight, torch.zeros_like(base_weight))
         target = gt[target_t]
+        surf_t = None
+        if surf_all is not None:
+            surf_t = surf_all[target_t].unsqueeze(0)
         mse_list.append(
             float(
                 weighted_masked_mse(
@@ -1914,18 +2115,24 @@ def rollout_temporal_traj(
                 )
             )
         )
-        rel_list.append(
-            float(
-                weighted_relative_l2(
-                    pred.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0), weight.unsqueeze(0)
-                ).item()
-            )
+        # Loss C — node10 base: single-mask 0.5*Eu+0.5*Ep (NOT L_vol+L_surf).
+        pred_b = pred.unsqueeze(0)
+        tgt_b = target.unsqueeze(0)
+        mk_b = mask.unsqueeze(0)
+        wt_b = weight.unsqueeze(0)
+        _vel, _pres, overall, balanced = relative_l2_breakdown(
+            pred_b, tgt_b, mk_b, wt_b, norm_mean, norm_std
         )
+        rel_list.append(float(balanced.item()))
+        overall_list.append(float(overall.item()))
+        # Channel Rel-L2 in denorm nondim space (same decode as Loss C).
         w = weight.to(dtype=torch.float64)
+        pred_phys = (pred.double() * std_t.squeeze(0).double() + mean_t.squeeze(0).double())
+        tgt_phys = (target.double() * std_t.squeeze(0).double() + mean_t.squeeze(0).double())
         channel_sq += torch.sum(
-            w.unsqueeze(-1) * torch.square(pred.double() - target.double()), dim=0
+            w.unsqueeze(-1) * torch.square(pred_phys - tgt_phys), dim=0
         )
-        channel_tgt += torch.sum(w.unsqueeze(-1) * torch.square(target.double()), dim=0)
+        channel_tgt += torch.sum(w.unsqueeze(-1) * torch.square(tgt_phys), dim=0)
         weight_sum += float(w.sum().item())
 
     channel_rel = [
@@ -1944,6 +2151,9 @@ def rollout_temporal_traj(
         "steps": len(mse_list),
         "mse_mean": float(np.mean(mse_list)) if mse_list else float("nan"),
         "relative_l2_mean": float(np.mean(rel_list)) if rel_list else float("nan"),
+        "relative_l2_overall_mean": (
+            float(np.mean(overall_list)) if overall_list else float("nan")
+        ),
         "relative_l2_ar0": float(rel_list[0]) if rel_list else float("nan"),
         "relative_l2_final": float(rel_list[-1]) if rel_list else float("nan"),
         "relative_l2_by_step": rel_list,
@@ -1976,7 +2186,11 @@ def rollout_validation_split(
     if not records:
         raise ValueError(f"no {split!r} trajectories for rollout")
 
+    norm_mean = normalizer.mean.tolist()
+    norm_std = normalizer.std.tolist()
+
     rel_means: list[float] = []
+    overall_means: list[float] = []
     rel_ar0s: list[float] = []
     rel_finals: list[float] = []
     mse_means: list[float] = []
@@ -2008,8 +2222,11 @@ def rollout_validation_split(
             keyframe_timeline=timeline,
             use_cross_step_cache=not parallel_causal_tf,
             parallel_causal_tf=parallel_causal_tf,
+            norm_mean=norm_mean,
+            norm_std=norm_std,
         )
         rel_means.append(out["relative_l2_mean"])
+        overall_means.append(float(out.get("relative_l2_overall_mean", float("nan"))))
         rel_ar0s.append(out["relative_l2_ar0"])
         rel_finals.append(out["relative_l2_final"])
         mse_means.append(out["mse_mean"])
@@ -2022,7 +2239,10 @@ def rollout_validation_split(
 
     channel_acc /= max(len(records), 1)
     metrics = {
+        # Loss C (node10-base balanced); also log overall for tables.
         "validation_rollout_relative_l2": float(np.mean(rel_means)),
+        "validation_rollout_balanced": float(np.mean(rel_means)),
+        "validation_rollout_overall": float(np.nanmean(overall_means)) if overall_means else float("nan"),
         # First AR step: seq_pos=0 → window [0] (no left-pad), predict input t+1.
         "validation_rollout_relative_l2_ar0": float(np.mean(rel_ar0s)),
         "validation_rollout_relative_l2_final": float(np.mean(rel_finals)),
@@ -2033,6 +2253,7 @@ def rollout_validation_split(
     for depth, values in depth_vals.items():
         if values:
             metrics[f"validation_rollout_relL2_at_{depth}"] = float(np.mean(values))
+    # Channel Rel-L2 in denorm nondim space (not z-score).
     for name, value in zip(_CHANNEL_NAMES, channel_acc.tolist()):
         metrics[f"validation_rollout_relL2_{name}"] = float(value)
     return metrics
@@ -2052,11 +2273,17 @@ def main() -> None:
     manifest = Path(args.manifest or paths["manifest"]).resolve()
     output_dir = Path(
         args.output_dir
-        or Path(os.path.expandvars(str(paths.get("runs_root", "runs/temporal"))))
+        or Path(paths.get("runs_root", "./runs/dynasolver"))
         / f"seed_{args.seed or train_cfg.get('seeds', [17])[0]}"
     ).resolve()
     seed = int(args.seed or train_cfg.get("seeds", [17])[0])
-    points = int(args.points or train_cfg.get("points", 70000))
+    raw_points = args.points if args.points is not None else train_cfg.get("points", 70000)
+    use_native_points = bool(train_cfg.get("use_native_points", False))
+    if use_native_points or raw_points in (None, 0, "native", "all"):
+        # Full native N per trajectory (needed for v5 train@52 / eval@75).
+        points: int | None = None
+    else:
+        points = int(raw_points)
     epochs = int(args.epochs or train_cfg.get("epochs", 200))
     batch_size = int(args.batch_size or train_cfg.get("batch_size", 1))
     lr = float(args.lr or train_cfg.get("lr", 1.0e-4))
@@ -2224,7 +2451,12 @@ def main() -> None:
     pf_loss_weight = float(train_cfg.get("pf_loss_weight", 0.5))
     if pf_loss_weight < 0:
         raise ValueError("pf_loss_weight must be >= 0")
-    train_loss_mode = str(train_cfg.get("train_loss_mode", "mse")).strip().lower()
+    train_loss_mode = str(train_cfg.get("train_loss_mode", "balanced_rel_l2")).strip().lower()
+    if train_loss_mode in ("mse", "zscore", "z_score", "z-score"):
+        raise ValueError(
+            f"z-score/MSE train_loss_mode={train_loss_mode!r} is banned; "
+            "use train_loss_mode=balanced_rel_l2 (node10-base Loss C)"
+        )
     raw_ch_w = train_cfg.get("channel_loss_weights")
     channel_loss_weights: list[float] | None
     if raw_ch_w is None:
@@ -2238,17 +2470,14 @@ def main() -> None:
             )
     rel_vp_alpha = float(train_cfg.get("rel_vp_alpha", 1.0))
     rel_vp_beta = float(train_cfg.get("rel_vp_beta", 1.0))
-    if train_loss_mode not in ("mse", "rel_vp", "relvp", "relative_vp", "balanced_rel_l2", "balanced", "lossc", "loss_c"):
+    if train_loss_mode not in LOSS_C_MODES:
         raise ValueError(
-            f"train_loss_mode must be mse|rel_vp, got {train_loss_mode!r}"
+            f"train_loss_mode must be Loss C (balanced_rel_l2); z-score/mse banned; got {train_loss_mode!r}"
         )
-    if train_loss_mode == "mse" and channel_loss_weights is None:
-        pass  # default equal-weight MSE
-    if train_loss_mode in ("rel_vp", "relvp", "relative_vp"):
-        if channel_loss_weights is not None:
-            raise ValueError("channel_loss_weights is only valid with train_loss_mode=mse")
-        if rel_vp_alpha < 0 or rel_vp_beta < 0 or (rel_vp_alpha + rel_vp_beta) <= 0:
-            raise ValueError("rel_vp_alpha/beta must be >=0 and sum>0")
+    if channel_loss_weights is not None:
+        raise ValueError("channel_loss_weights is invalid with Loss C")
+    if rel_vp_alpha < 0 or rel_vp_beta < 0 or (rel_vp_alpha + rel_vp_beta) <= 0:
+        raise ValueError("rel_vp_alpha/beta must be >=0 and sum>0")
     if mixed_parallel_noise and mixed_clean_pushforward:
         raise ValueError("mixed_parallel_noise cannot combine with mixed_clean_pushforward")
     if mixed_parallel_noise and not parallel_causal_tf:
@@ -2477,6 +2706,7 @@ def main() -> None:
             flush=True,
         )
     model = model.to(device)
+    # Loss-C tensors (mean/std/eps) are built after ``normalizer`` is loaded below.
     spatial_mult0 = lr_mult_for_epoch(1, lr_spatial_schedule, default=1.0)
     temporal_mult0 = lr_mult_for_epoch(1, lr_temporal_schedule, default=1.0)
     optimizer = build_adamw_param_groups(
@@ -2595,6 +2825,11 @@ def main() -> None:
             )
         write_json(output_dir / "normalizer.json", normalizer.to_dict())
 
+    loss_extra_kwargs: dict[str, Any] = {
+        "norm_mean": normalizer.mean.tolist(),
+        "norm_std": normalizer.std.tolist(),
+    }
+
     frame_cache_max_bytes = int(train_cfg.get("frame_cache_max_bytes", 0))
     if frame_cache_max_bytes < 0:
         raise ValueError("frame_cache_max_bytes must be >= 0")
@@ -2617,7 +2852,7 @@ def main() -> None:
             split,
             normalizer,
             history_frames=history_frames,
-            subset_points=points,
+            subset_points=points,  # None → full native grid per traj
             subset_seed=subset_seed,
             unroll_steps=train_unroll if split == "train" else 1,
             sample_stride=sample_stride if split == "train" else 1,
@@ -2911,8 +3146,7 @@ def main() -> None:
                 channel_loss_weights=channel_loss_weights,
                 rel_vp_alpha=rel_vp_alpha,
                 rel_vp_beta=rel_vp_beta,
-                norm_mean=normalizer.mean,
-                norm_std=normalizer.std,
+                **loss_extra_kwargs,
             )
             train_timing = _phase_timing_finish(train_timer)
             if clip_replay:
@@ -2946,8 +3180,7 @@ def main() -> None:
                 channel_loss_weights=channel_loss_weights,
                 rel_vp_alpha=rel_vp_alpha,
                 rel_vp_beta=rel_vp_beta,
-                norm_mean=normalizer.mean,
-                norm_std=normalizer.std,
+                **loss_extra_kwargs,
             )
             eval_timing = _phase_timing_finish(eval_timer)
             row: dict[str, Any] = {
@@ -2955,6 +3188,7 @@ def main() -> None:
                 **prefix_metrics("train_", train_metrics),
                 **prefix_metrics("validation_", val_metrics),
                 "selection_split": selection_split,
+                # Pipeline wall (includes DataLoader wait) — not pure compute.
                 "train_wall_s": float(train_timing["wall_s"]),
                 "train_cuda_ms": float(train_timing["cuda_ms"]),
                 "train_peak_alloc_mb": float(train_timing["peak_alloc_mb"]),
@@ -2963,6 +3197,8 @@ def main() -> None:
                 "eval_cuda_ms": float(eval_timing["cuda_ms"]),
                 "eval_peak_alloc_mb": float(eval_timing["peak_alloc_mb"]),
                 "eval_peak_reserved_mb": float(eval_timing["peak_reserved_mb"]),
+                # Professional step timing also arrives via train_*/validation_*
+                # from run_epoch: data_ms_per_step, compute_ms_per_step, steps_per_s.
                 "ss_prob_effective": ss_now,
                 "train_unroll_steps": float(epoch_unroll),
                 "train_k_max": float(epoch_k_max),
@@ -2998,6 +3234,7 @@ def main() -> None:
                     max_trajs=validation_rollout_max_trajs,
                     parallel_causal_tf=parallel_causal_tf,
                     split=selection_split,
+
                 )
                 roll_timing = _phase_timing_finish(roll_timer)
                 row.update(rollout_metrics)
@@ -3122,6 +3359,7 @@ def main() -> None:
         channel_loss_weights=channel_loss_weights,
         rel_vp_alpha=rel_vp_alpha,
         rel_vp_beta=rel_vp_beta,
+        **loss_extra_kwargs,
     )
     summary = {
         "status": "completed",

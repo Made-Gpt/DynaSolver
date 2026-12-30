@@ -10,7 +10,6 @@ paths:
   data_root: ${DATA_DIR}
   manifest: ${DATA_DIR}/RoboCFD-4D/processed/52_18_34/mini/temporal_manifest.json
   normalizer: ${DATA_DIR}/RoboCFD-4D/processed/52_18_34/mini/normalizer_train72.json
-  production_contract: configs/g1_16wind_legacy_laminar_v0.yaml
   runs_root: ${DATA_DIR}/runs/dynasolver_mini
 model:
   name: TemporalTransolver

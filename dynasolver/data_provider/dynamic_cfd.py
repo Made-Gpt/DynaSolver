@@ -103,6 +103,9 @@ def load_trajectory_manifest(
         point_bank_id = _required_string(entry, "point_bank_id", index)
         hdf5_value = _required_string(entry, "hdf5_path", index)
         eligible = entry.get("training_data_eligible")
+        # v5-style manifests may omit the flag; default to production-eligible.
+        if eligible is None:
+            eligible = True
         if type(eligible) is not bool:
             raise ValueError(
                 f"trajectories[{index}].training_data_eligible must be a JSON boolean"
@@ -115,15 +118,6 @@ def load_trajectory_manifest(
         hdf5_path = Path(hdf5_value)
         if not hdf5_path.is_absolute():
             hdf5_path = path.parent / hdf5_path
-        elif not hdf5_path.is_file():
-            # Portable fallback for published manifests containing absolute cluster paths:
-            # resolve from the trailing `datasets/...` segment relative to manifest.parent.
-            parts = hdf5_path.parts
-            if "datasets" in parts:
-                ds_idx = len(parts) - 1 - parts[::-1].index("datasets")
-                candidate = path.parent.joinpath(*parts[ds_idx:])
-                if candidate.is_file():
-                    hdf5_path = candidate
         hdf5_path = hdf5_path.resolve()
         if not hdf5_path.is_file():
             raise ValueError(f"trajectory HDF5 does not exist: {hdf5_path}")
@@ -307,6 +301,12 @@ def validate_trajectory_hdf5(
         "link_velocity",
     }
     with h5py.File(path, "r") as handle:
+        global_geometry_v2 = handle.attrs.get("schema_id") == "waterlily_grid18_train_n11664_kinematic_globalgeom_v2"
+        if global_geometry_v2:
+            required.add("geometry_fluid_mask")
+            mask_tolerance_m = float(handle.attrs.get("geometry_mask_tolerance_m", -1.0))
+            if not np.isfinite(mask_tolerance_m) or mask_tolerance_m <= 0:
+                raise ValueError("global geometry V2 requires a positive geometry_mask_tolerance_m")
         missing = sorted(required - set(handle.keys()))
         if missing:
             raise ValueError(f"{path} is missing required HDF5 datasets: {missing}")
@@ -349,6 +349,8 @@ def validate_trajectory_hdf5(
             "loss_weight": (points,),
             "link_velocity": (frames - 1, links, 6),
         }
+        if global_geometry_v2:
+            expected_shapes["geometry_fluid_mask"] = (frames, points)
         for name, expected in expected_shapes.items():
             actual = handle[name].shape
             if actual != expected:
@@ -371,7 +373,13 @@ def validate_trajectory_hdf5(
                 fluid = _as_binary_mask(handle["fluid_mask"], "fluid_mask", frame)
                 sdf = np.asarray(handle["sdf"][frame])
                 _require_finite(sdf, f"sdf[{frame}]")
-                if not np.array_equal(fluid, sdf > 0):
+                if global_geometry_v2:
+                    geometry_fluid = _as_binary_mask(handle["geometry_fluid_mask"], "geometry_fluid_mask", frame)
+                    if not np.array_equal(geometry_fluid, sdf > 0):
+                        raise ValueError(f"geometry_fluid_mask[{frame}] must equal sdf[{frame}] > 0")
+                    if np.any((geometry_fluid != fluid) & (np.abs(sdf) > mask_tolerance_m)):
+                        raise ValueError(f"solver/geometry mask disagreement outside the boundary band at frame {frame}")
+                elif not np.array_equal(fluid, sdf > 0):
                     raise ValueError(f"fluid_mask[{frame}] must equal sdf[{frame}] > 0")
                 normals = np.asarray(handle["nearest_normal"][frame])
                 _require_finite(
@@ -379,6 +387,8 @@ def validate_trajectory_hdf5(
                     f"nearest_normal[{frame}]",
                 )
                 normal_norm = np.linalg.norm(normals, axis=-1)
+                if global_geometry_v2 and np.max(np.abs(normal_norm - 1.0)) > 1.0e-5:
+                    raise ValueError(f"nearest_normal[{frame}] exceeds V2 unit-normal tolerance")
                 if not np.allclose(normal_norm, 1.0, atol=1.0e-4, rtol=1.0e-4):
                     raise ValueError(f"nearest_normal[{frame}] must contain unit normals")
                 static_fx = np.asarray(handle["static_fx"][frame])
@@ -493,15 +503,21 @@ class DynamicStateNormalizer:
         mean: Sequence[float],
         std: Sequence[float],
         positive_floor: float = 1.0e-12,
+        eps_u: float = 1.0e-8,
+        eps_p: float = 1.0e-8,
     ) -> None:
         self.u_ref_m_per_s = float(u_ref_m_per_s)
         self.l_ref_m = float(l_ref_m)
         self.p_farfield_kinematic = float(p_farfield_kinematic)
         self.positive_floor = float(positive_floor)
+        self.eps_u = float(eps_u)
+        self.eps_p = float(eps_p)
         self.mean = np.asarray(mean, dtype=np.float64)
         self.std = np.asarray(std, dtype=np.float64)
         if self.u_ref_m_per_s <= 0 or self.l_ref_m <= 0 or self.positive_floor <= 0:
             raise ValueError("u_ref_m_per_s, l_ref_m, and positive_floor must be positive")
+        if self.eps_u <= 0 or self.eps_p <= 0:
+            raise ValueError("eps_u and eps_p must be positive")
         if self.mean.ndim != 1 or self.mean.size not in STATE_DIMS:
             raise ValueError(f"mean must have {STATE_DIMS} channels")
         if self.std.shape != self.mean.shape or not np.isfinite(self.std).all() or np.any(self.std <= 0):
@@ -580,10 +596,19 @@ class DynamicStateNormalizer:
             "positive_floor": self.positive_floor,
             "mean": self.mean.tolist(),
             "std": self.std.tolist(),
+            "eps_u": self.eps_u,
+            "eps_p": self.eps_p,
         }
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> "DynamicStateNormalizer":
+        floor = payload.get("balanced_rel_l2_floor")
+        if isinstance(floor, Mapping):
+            eps_u = float(floor.get("eps_u", payload.get("eps_u", 1.0e-8)))
+            eps_p = float(floor.get("eps_p", payload.get("eps_p", 1.0e-8)))
+        else:
+            eps_u = float(payload.get("eps_u", 1.0e-8))
+            eps_p = float(payload.get("eps_p", 1.0e-8))
         normalizer = cls(
             u_ref_m_per_s=payload["u_ref_m_per_s"],
             l_ref_m=payload["l_ref_m"],
@@ -591,6 +616,8 @@ class DynamicStateNormalizer:
             positive_floor=payload.get("positive_floor", 1.0e-12),
             mean=payload["mean"],
             std=payload["std"],
+            eps_u=eps_u,
+            eps_p=eps_p,
         )
         if "state_dim" in payload and int(payload["state_dim"]) != normalizer.state_dim:
             raise ValueError("normalizer state_dim does not match mean/std")

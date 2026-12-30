@@ -389,18 +389,95 @@ class TemporalCFDWindowDataset(Dataset):
     def _load_surface_mask(
         self, handle: h5py.File, indices: np.ndarray, record_index: int, frame: int
     ) -> np.ndarray:
-        """Per-frame surface cells (True=surface branch); volume = ~surface."""
-        if "surface_mask" not in handle:
+        """Per-frame surface cells (True=surface branch); volume = ~surface.
+
+        Prefer ``surface_mask_flat`` [T,N] (v5). Grid ``surface_mask`` [T,nx,ny,nz]
+        is reshaped to flat when the flat dataset is absent.
+        """
+        if "surface_mask_flat" in handle:
+            dset_name = "surface_mask_flat"
+        elif "surface_mask" in handle:
+            dset_name = "surface_mask"
+        else:
             raise KeyError(
-                f"{handle.filename} missing surface_mask (required for surface/volume branch)"
+                f"{handle.filename} missing surface_mask / surface_mask_flat "
+                "(required for surface/volume branch)"
             )
+
+        def loader() -> np.ndarray:
+            if dset_name == "surface_mask_flat":
+                return np.asarray(
+                    _take_points(handle["surface_mask_flat"], indices, frame=frame),
+                    dtype=bool,
+                )
+            raw = np.asarray(handle["surface_mask"][frame])
+            flat = raw.reshape(-1).astype(bool, copy=False)
+            return np.asarray(flat[indices], dtype=bool)
+
         return self._cached_take(
             record_index=record_index,
             frame=frame,
-            field="surface_mask",
-            loader=lambda: np.asarray(
-                _take_points(handle["surface_mask"], indices, frame=frame), dtype=bool
-            ),
+            field=f"surface_mask:{dset_name}",
+            loader=loader,
+        )
+
+    def _load_encoded_target(
+        self,
+        handle: h5py.File,
+        indices: np.ndarray,
+        record_index: int,
+        frame: int,
+        speed: float | None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Encode supervision target with v5 volume/surface GT split when present.
+
+        Volume cells: ``volume_state_raw`` (else ``state_raw``) on
+        ``valid & fluid & ~surface``. Surface cells: ``surface_state_raw`` on
+        ``surface & finite``. Non-overlapping masks → Loss C regions.
+        """
+
+        def loader() -> tuple[np.ndarray, np.ndarray]:
+            n_full = int(handle["state_raw"].shape[1])
+            valid = _take_points(handle["valid_mask"], indices, frame=frame).astype(bool)
+            fluid = _take_points(handle["fluid_mask"], indices, frame=frame).astype(bool)
+            if "surface_mask_flat" in handle or "surface_mask" in handle:
+                surface = self._load_surface_mask(handle, indices, record_index, frame)
+            else:
+                surface = np.zeros(indices.shape[0], dtype=bool)
+
+            if "volume_state_raw" in handle:
+                vol_raw = np.asarray(handle["volume_state_raw"][frame]).reshape(n_full, -1)
+                vol_raw = np.asarray(vol_raw[indices], dtype=np.float32)
+            else:
+                vol_raw = np.asarray(
+                    _take_points(handle["state_raw"], indices, frame=frame),
+                    dtype=np.float32,
+                )
+
+            vol_mask = valid & fluid & ~surface
+            encoded = self._encode_state(vol_raw, vol_mask, speed)
+
+            if "surface_state_raw" in handle:
+                surf_raw = np.asarray(handle["surface_state_raw"][frame]).reshape(
+                    n_full, -1
+                )
+                surf_raw = np.asarray(surf_raw[indices], dtype=np.float32)
+                surf_finite = np.isfinite(surf_raw).all(axis=-1)
+                surf_mask = surface & surf_finite
+                if np.any(surf_mask):
+                    encoded[surf_mask] = self.normalizer.encode(
+                        surf_raw[surf_mask], u_ref_m_per_s=speed
+                    )
+                loss_mask = vol_mask | surf_mask
+            else:
+                loss_mask = vol_mask
+            return encoded, loss_mask
+
+        return self._cached_take(
+            record_index=record_index,
+            frame=frame,
+            field="target_enc_vol_surf",
+            loader=loader,
         )
 
     def __getitem__(self, index: int) -> dict[str, Any]:
@@ -451,13 +528,19 @@ class TemporalCFDWindowDataset(Dataset):
         future_static = []
         future_boundary = []
         future_weight = []
+        future_surface = []
+        has_surface = "surface_mask_flat" in handle or "surface_mask" in handle
         for step in range(self.unroll_steps):
             target_t = int(timeline[seq_pos + 1 + step])
-            encoded, loss_mask = self._load_encoded_state(
+            encoded, loss_mask = self._load_encoded_target(
                 handle, indices, record_index, target_t, speed
             )
             target_list.append(encoded)
             future_weight.append(np.where(loss_mask, base_weight, 0.0).astype(np.float32))
+            if has_surface:
+                future_surface.append(
+                    self._load_surface_mask(handle, indices, record_index, target_t)
+                )
             if step + 1 < self.unroll_steps:
                 next_after_target = int(timeline[seq_pos + 2 + step])
                 future_static.append(
@@ -494,4 +577,6 @@ class TemporalCFDWindowDataset(Dataset):
         }
         if surface_mask_list:
             out["surface_mask"] = np.stack(surface_mask_list, axis=0)
+        if future_surface:
+            out["future_surface_mask"] = np.stack(future_surface, axis=0)
         return out

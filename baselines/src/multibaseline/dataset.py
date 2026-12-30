@@ -13,7 +13,13 @@ from .normalization import StateNormalizer
 
 
 class G1OneStepDataset(Dataset):
-    """One-step G1 transitions under the frozen multi-baseline contract."""
+    """One-step transitions under the frozen multi-baseline contract.
+
+    A transition exposes both the legacy merged ``target_state``/``loss_mask``
+    and the senior split supervision (``volume_target``/``volume_mask`` and
+    ``surface_target``/``surface_mask``) so the runner can train with the
+    Balanced Relative L2 on both regions separately.
+    """
 
     def __init__(
         self,
@@ -53,8 +59,12 @@ class G1OneStepDataset(Dataset):
 
     def __getitem__(self, index: int) -> dict[str, torch.Tensor | str | int]:
         trajectory, time_index = self.samples[index]
-        if self.cache_trajectories:
-            cached = self._cache[trajectory.trajectory_id]
+        if self.cache_trajectories or self.disk_cache is not None:
+            cached = (
+                self._cache[trajectory.trajectory_id]
+                if self.cache_trajectories
+                else self.disk_cache.arrays(trajectory)
+            )
             return {
                 "query_xyz": cached["query_xyz"],
                 "static_fx": cached["static_fx"][time_index + 1],
@@ -62,32 +72,28 @@ class G1OneStepDataset(Dataset):
                 "boundary_feat": cached["boundary_feat"][time_index],
                 "target_state": cached["state"][time_index + 1],
                 "loss_mask": cached["loss_mask"][time_index + 1],
-                "loss_weight": cached["loss_weight"][time_index + 1],
+                "volume_target": cached["volume_state"][time_index + 1],
+                "volume_mask": cached["volume_mask"][time_index + 1],
+                "surface_target": cached["surface_state"][time_index + 1],
+                "surface_mask": cached["surface_mask"][time_index + 1],
+                "loss_weight": cached["loss_weight"],
                 "trajectory_id": trajectory.trajectory_id,
                 "time_index": time_index,
             }
-        if self.disk_cache is not None:
-            cached = self.disk_cache.arrays(trajectory)
-            return {
-                "query_xyz": torch.from_numpy(np.array(cached["query_xyz"], copy=True)),
-                "static_fx": torch.from_numpy(np.array(cached["static_fx"][time_index + 1], copy=True)),
-                "previous_state": torch.from_numpy(np.array(cached["state"][time_index], copy=True)),
-                "boundary_feat": torch.from_numpy(np.array(cached["boundary_feat"][time_index], copy=True)),
-                "target_state": torch.from_numpy(np.array(cached["state"][time_index + 1], copy=True)),
-                "loss_mask": torch.from_numpy(np.array(cached["loss_mask"][time_index + 1], copy=True)),
-                "loss_weight": torch.from_numpy(np.array(cached["loss_weight"][time_index + 1], copy=True)),
-                "trajectory_id": trajectory.trajectory_id,
-                "time_index": time_index,
-            }
-        item = load_transition(trajectory, time_index, self.normalizer)
+
+        transition = load_transition(trajectory, time_index, self.normalizer)
         return {
-            "query_xyz": torch.from_numpy(item.query_xyz),
-            "static_fx": torch.from_numpy(item.static_fx),
-            "previous_state": torch.from_numpy(item.previous_state),
-            "boundary_feat": torch.from_numpy(item.boundary_feat),
-            "target_state": torch.from_numpy(item.target_state),
-            "loss_mask": torch.from_numpy(item.loss_mask),
-            "loss_weight": torch.from_numpy(item.loss_weight),
+            "query_xyz": torch.from_numpy(transition.query_xyz),
+            "static_fx": torch.from_numpy(transition.static_fx),
+            "previous_state": torch.from_numpy(transition.previous_state),
+            "boundary_feat": torch.from_numpy(transition.boundary_feat),
+            "target_state": torch.from_numpy(transition.target_state),
+            "loss_mask": torch.from_numpy(transition.loss_mask),
+            "volume_target": torch.from_numpy(transition.volume_target),
+            "volume_mask": torch.from_numpy(transition.volume_mask),
+            "surface_target": torch.from_numpy(transition.surface_target),
+            "surface_mask": torch.from_numpy(transition.surface_mask),
+            "loss_weight": torch.from_numpy(transition.loss_weight),
             "trajectory_id": trajectory.trajectory_id,
             "time_index": time_index,
         }
@@ -103,7 +109,6 @@ class G1OneStepDataset(Dataset):
 
     def _read_trajectory(self, trajectory: Trajectory) -> dict[str, torch.Tensor]:
         import h5py
-        import numpy as np
 
         with h5py.File(trajectory.hdf5_path, "r") as handle:
             indices = ordered_point_indices(trajectory)
@@ -113,17 +118,46 @@ class G1OneStepDataset(Dataset):
             raw_state = np.asarray(handle["state_raw"], dtype=np.float32)[:, indices]
             valid = np.asarray(handle["valid_mask"], dtype=bool)[:, indices]
             fluid = np.asarray(handle["fluid_mask"], dtype=bool)[:, indices]
+            volume_state = np.asarray(handle["volume_state_raw"], dtype=np.float32).reshape(
+                trajectory.frames, trajectory.points, trajectory.state_dim
+            )[:, indices]
+            volume_fluid = np.asarray(handle["volume_fluid_mask"], dtype=np.uint8).reshape(
+                trajectory.frames, trajectory.points
+            )[:, indices].astype(bool)
+            surface_flat = np.asarray(handle["surface_mask_flat"], dtype=np.uint8)[:, indices].astype(bool)
+            surface_state = np.asarray(handle["surface_state_raw"], dtype=np.float32).reshape(
+                trajectory.frames, trajectory.points, trajectory.state_dim
+            )[:, indices]
             base_weight = np.asarray(handle["loss_weight"], dtype=np.float32)[indices]
+
+        state_mask = valid  # fluid | surface
+        volume_mask = volume_fluid & ~surface_flat & np.isfinite(volume_state).all(axis=-1)
+        surface_mask = surface_flat & np.isfinite(surface_state).all(axis=-1)
         loss_mask = valid & fluid
+
         state = np.zeros_like(raw_state, dtype=np.float32)
-        state[loss_mask] = self.normalizer.encode(
-            raw_state[loss_mask], u_ref_m_per_s=trajectory.speed_m_per_s
+        state[state_mask] = self.normalizer.encode(
+            raw_state[state_mask], u_ref_m_per_s=trajectory.speed_m_per_s
         )
+        vol = np.zeros_like(volume_state, dtype=np.float32)
+        vol[volume_mask] = self.normalizer.encode(
+            volume_state[volume_mask], u_ref_m_per_s=trajectory.speed_m_per_s
+        )
+        sur = np.zeros_like(surface_state, dtype=np.float32)
+        sur[surface_mask] = self.normalizer.encode(
+            surface_state[surface_mask], u_ref_m_per_s=trajectory.speed_m_per_s
+        )
+
         return {
             "query_xyz": torch.from_numpy(query_xyz),
             "static_fx": torch.from_numpy(static_fx),
             "boundary_feat": torch.from_numpy(boundary_feat),
             "state": torch.from_numpy(state),
+            "state_mask": torch.from_numpy(state_mask),
+            "volume_state": torch.from_numpy(vol),
+            "volume_mask": torch.from_numpy(volume_mask),
+            "surface_state": torch.from_numpy(sur),
+            "surface_mask": torch.from_numpy(surface_mask),
             "loss_mask": torch.from_numpy(loss_mask),
-            "loss_weight": torch.from_numpy(np.where(loss_mask, base_weight[None, :], 0.0).astype(np.float32)),
+            "loss_weight": torch.from_numpy(base_weight),
         }

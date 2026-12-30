@@ -23,10 +23,12 @@ import numpy as np
 import torch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PKG_ROOT = REPO_ROOT / "dynasolver"
-for _p in (REPO_ROOT, PKG_ROOT):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+_DS_DIR = REPO_ROOT / "dynasolver"
+for _p in (str(REPO_ROOT), str(_DS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from data_provider.dynamic_cfd import (  # noqa: E402
     load_trajectory_manifest,
@@ -38,8 +40,8 @@ from data_provider.temporal_cfd import (  # noqa: E402
     resolve_keyframe_timeline,
 )
 from dynamic_cfd.training import weighted_relative_l2  # noqa: E402
-from dynasolver.checkpoint import load_trajectory_arrays  # noqa: E402
 from dynasolver.checkpoint import load_temporal_model  # noqa: E402
+from dynasolver.checkpoint import load_trajectory_arrays  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -73,7 +75,14 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--gpu", type=int, default=0)
     p.add_argument("--device", default="cuda")
-    p.add_argument("--max-test-trajs", type=int, default=0, help="0 = all test")
+    p.add_argument("--max-test-trajs", type=int, default=0, help="0 = all trajs in --split")
+    p.add_argument(
+        "--split",
+        type=str,
+        default="test",
+        choices=("train", "validation", "test"),
+        help="which manifest split to evaluate (Mini8TV uses validation)",
+    )
     p.add_argument("--max-steps", type=int, default=0, help="0 = full trajectory")
     p.add_argument("--decimals", type=int, default=6)
     p.add_argument(
@@ -96,6 +105,21 @@ def parse_args() -> argparse.Namespace:
         type=str,
         default="",
         help="comma-separated trajectory_ids to keep (exact match). Empty = all.",
+    )
+    p.add_argument(
+        "--metric-space",
+        type=str,
+        choices=("zscore", "nondim"),
+        default="zscore",
+        help=(
+            "zscore: rel-L2 in train z-space (legacy). "
+            "nondim: undo z-score to y* (u/U∞, p/U∞²) then rel-L2."
+        ),
+    )
+    p.add_argument(
+        "--persistence",
+        action="store_true",
+        help="hold GT at timeline[0] for all AR steps (no model forward).",
     )
     return p.parse_args()
 
@@ -133,6 +157,22 @@ def _rel_l2(
     )
 
 
+def _to_metric_space(
+    pred: torch.Tensor,
+    target: torch.Tensor,
+    mean: torch.Tensor | None,
+    std: torch.Tensor | None,
+    metric_space: str,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Map z-space tensors to the space used for rel-L2."""
+    if metric_space == "zscore":
+        return pred, target
+    if mean is None or std is None:
+        raise ValueError("nondim metric-space requires normalizer mean/std")
+    # y* = z * σ + μ  (undo z-score only; stay in nondimensional u/U∞, p/U∞²)
+    return pred * std + mean, target * std + mean
+
+
 @torch.no_grad()
 def rollout_vp(
     model,
@@ -143,6 +183,10 @@ def rollout_vp(
     max_steps: int | None,
     keyframe_timeline: Sequence[int] | None,
     parallel_causal_tf: bool = False,
+    metric_space: str = "zscore",
+    norm_mean: torch.Tensor | None = None,
+    norm_std: torch.Tensor | None = None,
+    persistence: bool = False,
 ) -> dict[str, Any]:
     frames = int(traj["frames"])
     if keyframe_timeline is not None:
@@ -163,56 +207,65 @@ def rollout_vp(
     valid = torch.as_tensor(traj["valid"], device=device)
     fluid = torch.as_tensor(traj["fluid"], device=device)
     ar = gt.clone()
+    held = gt[int(timeline[0])].clone() if persistence else None
     memory = None
-    asym = str(getattr(model, "branch_mode", "unified")) in (
-        "surface_volume_asym",
-        "surface_volume_latent",
-        "surface_volume_per_latent",
-    )
+    asym = False
     surf_all = None
-    if asym:
-        if "surface_mask" not in traj:
-            raise RuntimeError(f"{getattr(model, 'branch_mode', '?')} AR requires surface_mask")
-        surf_all = torch.as_tensor(traj["surface_mask"], device=device, dtype=torch.bool)
-
-    model.eval()
+    if not persistence:
+        asym = str(getattr(model, "branch_mode", "unified")) in (
+            "surface_volume_asym",
+            "surface_volume_latent",
+            "surface_volume_per_latent",
+        )
+        if asym:
+            if "surface_mask" not in traj:
+                raise RuntimeError(
+                    f"{getattr(model, 'branch_mode', '?')} AR requires surface_mask"
+                )
+            surf_all = torch.as_tensor(traj["surface_mask"], device=device, dtype=torch.bool)
+        model.eval()
     all_list: list[float] = []
     vel_list: list[float] = []
     p_list: list[float] = []
     for seq_pos in range(n_steps):
-        local_ids = causal_window_frame_ids(seq_pos, history_frames)
-        times = [int(timeline[i]) for i in local_ids]
-        static_times = [int(timeline[i + 1]) for i in local_ids]
         target_t = int(timeline[seq_pos + 1])
-        t_len = len(times)
-        state_win = torch.stack([ar[t] for t in times], dim=0).unsqueeze(0)
-        query_win = query.unsqueeze(0).unsqueeze(0).expand(1, t_len, -1, -1).contiguous()
-        static_win = torch.stack([static[t] for t in static_times], dim=0).unsqueeze(0)
-        boundary_win = torch.stack([boundary[t] for t in times], dim=0).unsqueeze(0)
-        surf_win = None
-        if surf_all is not None:
-            surf_win = torch.stack([surf_all[t] for t in times], dim=0).unsqueeze(0)
-        # Match train rollout: parallel_causal models refine full window (not last-only).
-        out = model.forward_window(
-            query_win,
-            static_win,
-            state_win,
-            boundary_win,
-            memory_prev=memory,
-            frame_ids=None if parallel_causal_tf else local_ids,
-            parallel_causal_tf=parallel_causal_tf,
-            surface_mask=surf_win,
-        )
-        pred = out["prediction"][0]
-        memory = out["memory_new"]
-        # Match train writeback: keep full pred (incl. surface / non-fluid).
-        ar[target_t] = pred
+        if persistence:
+            pred = held  # type: ignore[assignment]
+            ar[target_t] = held  # type: ignore[index]
+        else:
+            local_ids = causal_window_frame_ids(seq_pos, history_frames)
+            times = [int(timeline[i]) for i in local_ids]
+            static_times = [int(timeline[i + 1]) for i in local_ids]
+            t_len = len(times)
+            state_win = torch.stack([ar[t] for t in times], dim=0).unsqueeze(0)
+            query_win = query.unsqueeze(0).unsqueeze(0).expand(1, t_len, -1, -1).contiguous()
+            static_win = torch.stack([static[t] for t in static_times], dim=0).unsqueeze(0)
+            boundary_win = torch.stack([boundary[t] for t in times], dim=0).unsqueeze(0)
+            surf_win = None
+            if surf_all is not None:
+                surf_win = torch.stack([surf_all[t] for t in times], dim=0).unsqueeze(0)
+            # Match train rollout: parallel_causal models refine full window (not last-only).
+            out = model.forward_window(
+                query_win,
+                static_win,
+                state_win,
+                boundary_win,
+                memory_prev=memory,
+                frame_ids=None if parallel_causal_tf else local_ids,
+                parallel_causal_tf=parallel_causal_tf,
+                surface_mask=surf_win,
+            )
+            pred = out["prediction"][0]
+            memory = out["memory_new"]
+            # Match train writeback: keep full pred (incl. surface / non-fluid).
+            ar[target_t] = pred
         mask = valid[target_t] & fluid[target_t]
         weight = torch.where(mask, base_weight, torch.zeros_like(base_weight))
         target = gt[target_t]
-        all_list.append(_rel_l2(pred, target, mask, weight))
-        vel_list.append(_rel_l2(pred, target, mask, weight, slice(0, 3)))
-        p_list.append(_rel_l2(pred, target, mask, weight, slice(3, 4)))
+        pred_m, target_m = _to_metric_space(pred, target, norm_mean, norm_std, metric_space)
+        all_list.append(_rel_l2(pred_m, target_m, mask, weight))
+        vel_list.append(_rel_l2(pred_m, target_m, mask, weight, slice(0, 3)))
+        p_list.append(_rel_l2(pred_m, target_m, mask, weight, slice(3, 4)))
 
     return {
         "steps": n_steps,
@@ -255,20 +308,56 @@ def main() -> int:
     out_dir = args.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    model, cfg, normalizer, run_manifest = load_temporal_model(
-        args.run_dir, device, checkpoint=str(args.checkpoint)
-    )
-    ckpt_name = str(args.checkpoint)
-    ckpt_path = args.run_dir / ckpt_name
-    print(f"checkpoint={ckpt_path}", flush=True)
+    metric_space = str(args.metric_space)
+    persistence = bool(args.persistence)
+    if persistence:
+        from dynasolver.checkpoint import load_json, load_yaml
+
+        run_manifest = load_json(args.run_dir / "run_manifest.json")
+        snap = args.run_dir / "config.snapshot.yaml"
+        cfg_path = snap if snap.is_file() else Path(str(run_manifest.get("config") or ""))
+        cfg = load_yaml(cfg_path) if cfg_path.is_file() else {"model": {}, "training": {}}
+        from data_provider.dynamic_cfd import DynamicStateNormalizer
+
+        normalizer = DynamicStateNormalizer.from_dict(
+            load_json(args.run_dir / "normalizer.json")
+        )
+        model = None
+        ckpt_name = "persistence"
+        ckpt_path = args.run_dir / "normalizer.json"
+        print(f"persistence mode (hold GT[t0]); normalizer={args.run_dir / 'normalizer.json'}", flush=True)
+    else:
+        model, cfg, normalizer, run_manifest = load_temporal_model(args.run_dir, device)
+        ckpt_name = str(args.checkpoint)
+        ckpt_path = args.run_dir / ckpt_name
+        if ckpt_name != "checkpoint_best.pt":
+            if not ckpt_path.is_file():
+                raise SystemExit(f"checkpoint not found: {ckpt_path}")
+            ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+            model.load_state_dict(ckpt["model"])
+            model.eval()
+        print(f"checkpoint={ckpt_path}", flush=True)
     history_frames = int(cfg["model"].get("history_frames", 3))
-    points = int(run_manifest.get("points") or cfg["training"].get("points", 11664))
+    if "training" in cfg and "history_frames" in cfg["training"]:
+        history_frames = int(cfg["training"]["history_frames"])
+    # Prefer run_manifest.training.history_frames when present.
+    if isinstance(run_manifest.get("training"), dict) and "history_frames" in run_manifest["training"]:
+        history_frames = int(run_manifest["training"]["history_frames"])
+    _raw_points = run_manifest.get("points")
+    if _raw_points is None:
+        _raw_points = cfg.get("training", {}).get("points")
+    points = int(_raw_points) if _raw_points is not None else 11664
     if int(args.points) > 0:
         points = int(args.points)
     subset_seed = int(
-        run_manifest.get("subset_seed") or cfg["training"].get("subset_seed", 20260803)
+        run_manifest.get("subset_seed")
+        or (run_manifest.get("training") or {}).get("subset_seed")
+        or cfg["training"].get("subset_seed", 20260803)
     )
     parallel_causal_tf = bool(cfg.get("training", {}).get("parallel_causal_tf", False))
+    norm_mean = torch.as_tensor(normalizer.mean, device=device, dtype=torch.float32)
+    norm_std = torch.as_tensor(normalizer.std, device=device, dtype=torch.float32)
+    print(f"metric_space={metric_space}", flush=True)
 
     man_path = args.manifest
     if man_path is None:
@@ -289,7 +378,8 @@ def main() -> int:
         require_hashes=False,
         verify_hashes=False,
     )
-    test_records = [r for r in traj_manifest.records if r.split == "test"]
+    split_name = str(args.split)
+    test_records = [r for r in traj_manifest.records if r.split == split_name]
     if str(args.robots).strip():
         robots = {x.strip() for x in str(args.robots).split(",") if x.strip()}
 
@@ -311,7 +401,7 @@ def main() -> int:
         )
     if args.max_test_trajs > 0:
         test_records = test_records[: args.max_test_trajs]
-    print(f"test_trajs={len(test_records)}", flush=True)
+    print(f"split={split_name} trajs={len(test_records)}", flush=True)
 
     max_steps = None if args.max_steps <= 0 else int(args.max_steps)
     vel_curves: list[list[float]] = []
@@ -367,6 +457,10 @@ def main() -> int:
             max_steps=max_steps,
             keyframe_timeline=timeline,
             parallel_causal_tf=parallel_causal_tf,
+            metric_space=metric_space,
+            norm_mean=norm_mean,
+            norm_std=norm_std,
+            persistence=persistence,
         )
         if use_cuda_time:
             ev1.record()
@@ -424,6 +518,8 @@ def main() -> int:
         "run_dir": str(args.run_dir),
         "manifest": str(man_path),
         "checkpoint": ckpt_name,
+        "metric_space": metric_space,
+        "persistence": persistence,
         "n_trajs": len(per_traj),
         "n_steps": len(vel_mean_per_frame),
         "points": int(points),
@@ -437,6 +533,7 @@ def main() -> int:
             "relative_l2_pressure": float(
                 np.mean([t["relative_l2_pressure_mean"] for t in per_traj])
             ),
+            "mean_rel_l2": float(0.5 * (np.mean([t["relative_l2_velocity_mean"] for t in per_traj]) + np.mean([t["relative_l2_pressure_mean"] for t in per_traj]))),
         },
         "per_frame": {
             "relative_l2_all": all_mean_per_frame,
@@ -496,6 +593,7 @@ def main() -> int:
     print(f"relative_l2_all      = {avg['relative_l2_all']:.{nd}f}", flush=True)
     print(f"relative_l2_velocity = {avg['relative_l2_velocity']:.{nd}f}", flush=True)
     print(f"relative_l2_pressure = {avg['relative_l2_pressure']:.{nd}f}", flush=True)
+    print(f"mean_rel_l2          = {avg['mean_rel_l2']:.{nd}f}", flush=True)
     print(f"inference_cuda_s     = {infer_cuda_ms / 1000.0:.4f}", flush=True)
     print(f"inference_cuda_ms    = {infer_cuda_ms:.1f}", flush=True)
     print("\n=== per-frame (mean over trajs) velocity / pressure ===", flush=True)

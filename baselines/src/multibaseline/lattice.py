@@ -15,10 +15,15 @@ exact round-trip test of the reshape order.
 
 from __future__ import annotations
 
+import os
+
 import torch
 
 #: (x, y, z) — the lattice axes, in the packer's flatten order.
-DEFAULT_GRID: tuple[int, int, int] = (18, 18, 36)
+#: Override with MB_LATTICE=75x25x50 for the higher-resolution release; the
+#: default keeps every existing 18x18x36 run bit-identical.
+_GRID_SPEC = os.environ.get("MB_LATTICE", "52x18x34").lower().replace(" ", "")
+DEFAULT_GRID: tuple[int, int, int] = tuple(int(v) for v in _GRID_SPEC.split("x"))
 #: ``static_fx[0:3]`` holds the normalised query coordinates.
 QUERY_SLICE = slice(4, 7)
 

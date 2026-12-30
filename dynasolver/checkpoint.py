@@ -1,4 +1,4 @@
-"""Checkpoint loading and trajectory array helpers for DynaSolver."""
+"""Checkpoint loading, state encoding, and trajectory loading for DynaSolver."""
 
 from __future__ import annotations
 
@@ -19,9 +19,7 @@ for _p in (str(_REPO_ROOT), str(_DYNASOLVER_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from data_provider.dynamic_cfd import (
-    DynamicStateNormalizer,
-)
+from data_provider.dynamic_cfd import DynamicStateNormalizer
 from models.TemporalTransolver import Model as TemporalModel
 
 
@@ -31,6 +29,22 @@ def load_json(path: Path) -> Any:
 
 def load_yaml(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def encode_state(
+    normalizer: DynamicStateNormalizer,
+    raw: np.ndarray,
+    mask: np.ndarray,
+    speed: float | None = None,
+) -> np.ndarray:
+    """Match TemporalCFDWindowDataset: per-traj U_inf via u_ref_m_per_s=speed."""
+    out = np.zeros((raw.shape[0], normalizer.state_dim), dtype=np.float32)
+    if np.any(mask):
+        out[mask] = normalizer.encode(raw[mask], u_ref_m_per_s=speed)
+    return out
+
+
+@torch.no_grad()
 
 
 def make_model_args(cfg_model: dict) -> Namespace:
@@ -102,11 +116,24 @@ def load_trajectory_arrays(
         fluid = np.asarray(handle["fluid_mask"][:, sorted_indices], dtype=bool)
         raw = np.asarray(handle["state_raw"][:, sorted_indices], dtype=np.float32)
         times = np.asarray(handle["times"], dtype=np.float64)
+        # Prefer flat (T, N) mask. Grid (T, nx, ny, nz) cannot be fancy-indexed
+        # by volume point ids (would hit the nx axis, e.g. 0..51 on g52).
         surface_mask = None
-        if "surface_mask" in handle:
+        if "surface_mask_flat" in handle:
             surface_mask = np.asarray(
-                handle["surface_mask"][:, sorted_indices], dtype=bool
+                handle["surface_mask_flat"][:, sorted_indices], dtype=bool
             )
+        elif "surface_mask" in handle:
+            sm = handle["surface_mask"]
+            if sm.ndim == 2:
+                surface_mask = np.asarray(sm[:, sorted_indices], dtype=bool)
+            elif sm.ndim == 4:
+                flat = np.asarray(sm, dtype=bool).reshape(sm.shape[0], -1)
+                surface_mask = flat[:, sorted_indices]
+            else:
+                raise ValueError(
+                    f"unsupported surface_mask ndim={sm.ndim} in {hdf5_path}"
+                )
 
     # Restore original subset order so it matches training/eval subsets.
     inv = np.empty_like(order)

@@ -8,10 +8,23 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from .losses import balanced_relative_l2, relative_l2_breakdown_torch
 from .metrics import weighted_masked_mse, weighted_relative_l2
 
 
-TENSOR_KEYS = ("query_xyz", "static_fx", "previous_state", "boundary_feat", "target_state", "loss_mask", "loss_weight")
+TENSOR_KEYS = (
+    "query_xyz",
+    "static_fx",
+    "previous_state",
+    "boundary_feat",
+    "target_state",
+    "loss_mask",
+    "volume_target",
+    "volume_mask",
+    "surface_target",
+    "surface_mask",
+    "loss_weight",
+)
 
 
 def _device_batch(batch: dict, device: torch.device) -> dict:
@@ -45,6 +58,10 @@ def one_step_epoch(
     device: torch.device,
     optimizer: torch.optim.Optimizer | None = None,
     *,
+    mean: torch.Tensor,
+    std: torch.Tensor,
+    eps_u: float = 1.0e-8,
+    eps_p: float = 1.0e-8,
     max_batches: int | None = None,
     microbatch_size: int | None = None,
     progress_path: Path | None = None,
@@ -54,10 +71,28 @@ def one_step_epoch(
     model.train(train)
     total_loss = 0.0
     total_persistence = 0.0
+    total_data_s = 0.0
+    total_compute_ms = 0.0
     samples = 0
+    use_cuda = device.type == "cuda"
     context = torch.enable_grad() if train else torch.no_grad()
+    iterator = iter(loader)
+    batch_index = 0
     with context:
-        for batch_index, raw in enumerate(loader, start=1):
+        while True:
+            batch_index += 1
+            if max_batches is not None and batch_index > max_batches:
+                break
+            data_start = time.perf_counter()
+            try:
+                raw = next(iterator)
+            except StopIteration:
+                break
+            total_data_s += time.perf_counter() - data_start
+            start_event = torch.cuda.Event(enable_timing=True) if use_cuda else None
+            end_event = torch.cuda.Event(enable_timing=True) if use_cuda else None
+            if use_cuda:
+                start_event.record()
             batch = _device_batch(raw, device)
             batch_size = int(batch["previous_state"].shape[0])
             current_microbatch = microbatch_size or batch_size
@@ -72,18 +107,44 @@ def one_step_epoch(
                     microbatch["previous_state"],
                     microbatch["boundary_feat"],
                 )
-                loss = torch_weighted_mse(
+                loss = balanced_relative_l2(
                     prediction,
-                    microbatch["target_state"],
-                    microbatch["loss_mask"],
+                    microbatch["volume_target"],
+                    microbatch["volume_mask"],
                     microbatch["loss_weight"],
-                )
-                persistence = torch_weighted_mse(
+                    mean,
+                    std,
+                    eps_u=eps_u,
+                    eps_p=eps_p,
+                ).mean() + balanced_relative_l2(
+                    prediction,
+                    microbatch["surface_target"],
+                    microbatch["surface_mask"],
+                    microbatch["loss_weight"],
+                    mean,
+                    std,
+                    eps_u=eps_u,
+                    eps_p=eps_p,
+                ).mean()
+                persistence = balanced_relative_l2(
                     microbatch["previous_state"],
-                    microbatch["target_state"],
-                    microbatch["loss_mask"],
+                    microbatch["volume_target"],
+                    microbatch["volume_mask"],
                     microbatch["loss_weight"],
-                )
+                    mean,
+                    std,
+                    eps_u=eps_u,
+                    eps_p=eps_p,
+                ).mean() + balanced_relative_l2(
+                    microbatch["previous_state"],
+                    microbatch["surface_target"],
+                    microbatch["surface_mask"],
+                    microbatch["loss_weight"],
+                    mean,
+                    std,
+                    eps_u=eps_u,
+                    eps_p=eps_p,
+                ).mean()
                 count = int(prediction.shape[0])
                 if train:
                     (loss * (count / batch_size)).backward()
@@ -93,6 +154,10 @@ def one_step_epoch(
             if train:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 optimizer.step()
+            if use_cuda:
+                end_event.record()
+                torch.cuda.synchronize()
+                total_compute_ms += start_event.elapsed_time(end_event)
             if progress_path is not None and (batch_index == 1 or batch_index % 10 == 0):
                 write_json(
                     progress_path,
@@ -104,65 +169,80 @@ def one_step_epoch(
                         "mean_loss": total_loss / samples,
                     },
                 )
-            if max_batches is not None and batch_index >= max_batches:
-                break
-    return {"loss": total_loss / samples, "persistence_loss": total_persistence / samples, "samples": samples}
+    n_steps = max(batch_index - 1, 1)
+    return {
+        "loss": total_loss / samples,
+        "persistence_loss": total_persistence / samples,
+        "samples": samples,
+        "data_time_s": total_data_s,
+        "compute_cuda_ms": total_compute_ms,
+        "n_steps": n_steps,
+    }
 
 
-def rollout_split(model: torch.nn.Module, dataset, device: torch.device, horizon: int) -> dict[str, object]:
+def rollout_split(
+    model: torch.nn.Module,
+    dataset,
+    device: torch.device,
+    horizon: int,
+    *,
+    mean: torch.Tensor,
+    std: torch.Tensor,
+) -> dict[str, object]:
+    """Autoregressive rollout with de-normalised velocity/pressure/overall/balanced.
+
+    Volume and surface GT are merged into one non-overlapping target (the senior
+    masks never share a cell), so each step reports a single set of split metrics.
+    """
     model.eval()
     results = []
+    keys = ("velocity", "pressure", "overall", "balanced")
     with torch.no_grad():
         for trajectory in dataset.trajectories:
-            if getattr(dataset, "disk_cache", None) is not None:
-                # Keep the cache memory-mapped.  Only the current rollout frame
-                # is copied to the device; materializing all 200 frames here
-                # defeats the purpose of the disk cache.
-                arrays = dataset.disk_cache.arrays(trajectory)
-                query_xyz = _tensor_from_array(arrays["query_xyz"]).unsqueeze(0).to(device)
-                current = _tensor_from_array(arrays["state"][0]).unsqueeze(0).to(device)
-                per_step = []
-                for time_index in range(min(horizon, trajectory.frames - 1)):
-                    current_mask = _tensor_from_array(arrays["loss_mask"][time_index]).unsqueeze(0).to(device)
-                    current = current * current_mask.unsqueeze(-1).to(current.dtype)
-                    prediction = model(
-                        query_xyz,
-                        _tensor_from_array(arrays["static_fx"][time_index + 1]).unsqueeze(0).to(device),
-                        current,
-                        _tensor_from_array(arrays["boundary_feat"][time_index]).unsqueeze(0).to(device),
-                    )
-                    target = _tensor_from_array(arrays["state"][time_index + 1]).unsqueeze(0).to(device)
-                    mask = _tensor_from_array(arrays["loss_mask"][time_index + 1]).unsqueeze(0).to(device)
-                    weight = _tensor_from_array(arrays["loss_weight"][time_index + 1]).unsqueeze(0).to(device)
-                    per_step.append(
-                        float(torch_weighted_relative_l2(prediction, target, mask, weight).item())
-                    )
-                    current = prediction
-                results.append({"trajectory_id": trajectory.trajectory_id, "relative_l2_mean": float(np.mean(per_step)), "relative_l2_final": per_step[-1], "steps": len(per_step)})
-                continue
-            if hasattr(dataset, "trajectory_arrays"):
-                cached = dataset.trajectory_arrays(trajectory)
-            else:
-                cached = dataset._cache[trajectory.trajectory_id]
-            query_xyz = cached["query_xyz"].unsqueeze(0).to(device)
-            current = cached["state"][0].unsqueeze(0).to(device)
-            per_step = []
+            arrays = dataset.trajectory_arrays(trajectory)
+            query_xyz = arrays["query_xyz"].unsqueeze(0).to(device)
+            current = arrays["state"][0].unsqueeze(0).to(device)
+            weight = arrays["loss_weight"].to(device).unsqueeze(0)
+            per_step = {key: [] for key in keys}
             for time_index in range(min(horizon, trajectory.frames - 1)):
-                current_mask = cached["loss_mask"][time_index].unsqueeze(0).to(device)
-                current = current * current_mask.unsqueeze(-1).to(current.dtype)
+                state_mask = arrays["state_mask"][time_index].unsqueeze(0).to(device)
+                current = current * state_mask.unsqueeze(-1).to(current.dtype)
                 prediction = model(
                     query_xyz,
-                    cached["static_fx"][time_index + 1].unsqueeze(0).to(device),
+                    arrays["static_fx"][time_index + 1].unsqueeze(0).to(device),
                     current,
-                    cached["boundary_feat"][time_index].unsqueeze(0).to(device),
+                    arrays["boundary_feat"][time_index].unsqueeze(0).to(device),
                 )
-                target = cached["state"][time_index + 1].unsqueeze(0).to(device)
-                mask = cached["loss_mask"][time_index + 1].unsqueeze(0).to(device)
-                weight = cached["loss_weight"][time_index + 1].unsqueeze(0).to(device)
-                per_step.append(float(torch_weighted_relative_l2(prediction, target, mask, weight).item()))
+                vol_tgt = arrays["volume_state"][time_index + 1].unsqueeze(0).to(device)
+                vol_mask = arrays["volume_mask"][time_index + 1].unsqueeze(0).to(device)
+                sur_tgt = arrays["surface_state"][time_index + 1].unsqueeze(0).to(device)
+                sur_mask = arrays["surface_mask"][time_index + 1].unsqueeze(0).to(device)
+                merged_mask = (vol_mask | sur_mask).to(torch.bool)
+                merged_tgt = torch.where(vol_mask.unsqueeze(-1), vol_tgt, sur_tgt)
+                velocity, pressure, overall, balanced = relative_l2_breakdown_torch(
+                    prediction, merged_tgt, merged_mask, weight, mean, std
+                )
+                per_step["velocity"].append(float(velocity.item()))
+                per_step["pressure"].append(float(pressure.item()))
+                per_step["overall"].append(float(overall.item()))
+                per_step["balanced"].append(float(balanced.item()))
                 current = prediction
-            results.append({"trajectory_id": trajectory.trajectory_id, "relative_l2_mean": float(np.mean(per_step)), "relative_l2_final": per_step[-1], "steps": len(per_step)})
-    return {"relative_l2_mean": float(np.mean([row["relative_l2_mean"] for row in results])), "relative_l2_final_mean": float(np.mean([row["relative_l2_final"] for row in results])), "trajectories": results}
+            results.append(
+                {
+                    "trajectory_id": trajectory.trajectory_id,
+                    "velocity_mean": float(np.mean(per_step["velocity"])),
+                    "pressure_mean": float(np.mean(per_step["pressure"])),
+                    "overall_mean": float(np.mean(per_step["overall"])),
+                    "balanced_mean": float(np.mean(per_step["balanced"])),
+                    "velocity_final": per_step["velocity"][-1],
+                    "pressure_final": per_step["pressure"][-1],
+                    "overall_final": per_step["overall"][-1],
+                    "steps": len(per_step["velocity"]),
+                }
+            )
+    summary = {key: float(np.mean([row[f"{key}_mean"] for row in results])) for key in keys}
+    summary["trajectories"] = results
+    return summary
 
 
 def write_json(path: str | Path, value: object) -> None:
@@ -194,6 +274,10 @@ def train(
 ) -> dict:
     output_dir = Path(output_dir)
     model.to(device)
+    mean = torch.as_tensor(train_dataset.normalizer.mean, dtype=torch.float32, device=device)
+    std = torch.as_tensor(train_dataset.normalizer.std, dtype=torch.float32, device=device)
+    eps_u = float(getattr(train_dataset.normalizer, "eps_u", 1.0e-8))
+    eps_p = float(getattr(train_dataset.normalizer, "eps_p", 1.0e-8))
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=0)
     validation_loader = DataLoader(validation_dataset, batch_size=batch_size, shuffle=False, num_workers=0)
@@ -228,6 +312,10 @@ def train(
             train_loader,
             device,
             optimizer,
+            mean=mean,
+            std=std,
+            eps_u=eps_u,
+            eps_p=eps_p,
             max_batches=max_train_batches,
             microbatch_size=microbatch_size,
             progress_path=progress_path,
@@ -237,13 +325,32 @@ def train(
             model,
             validation_loader,
             device,
+            mean=mean,
+            std=std,
+            eps_u=eps_u,
+            eps_p=eps_p,
             max_batches=max_validation_batches,
             microbatch_size=microbatch_size,
             progress_path=progress_path,
             phase=f"validation_epoch_{epoch}",
         )
-        rollout = rollout_split(model, validation_dataset, device, validation_rollout_steps)
-        row = {"epoch": epoch, "train_loss": train_metrics["loss"], "train_persistence_loss": train_metrics["persistence_loss"], "validation_loss": validation_metrics["loss"], "validation_persistence_loss": validation_metrics["persistence_loss"], "validation_rollout_relative_l2": rollout["relative_l2_mean"], "elapsed_seconds": time.perf_counter() - started}
+        rollout = rollout_split(model, validation_dataset, device, validation_rollout_steps, mean=mean, std=std)
+        row = {
+            "epoch": epoch,
+            "train_loss": train_metrics["loss"],
+            "train_persistence_loss": train_metrics["persistence_loss"],
+            "validation_loss": validation_metrics["loss"],
+            "validation_persistence_loss": validation_metrics["persistence_loss"],
+            "train_data_time_s": train_metrics["data_time_s"],
+            "train_compute_cuda_ms": train_metrics["compute_cuda_ms"],
+            "validation_data_time_s": validation_metrics["data_time_s"],
+            "validation_compute_cuda_ms": validation_metrics["compute_cuda_ms"],
+            "validation_rollout_velocity": rollout["velocity"],
+            "validation_rollout_pressure": rollout["pressure"],
+            "validation_rollout_overall": rollout["overall"],
+            "validation_rollout_balanced": rollout["balanced"],
+            "elapsed_seconds": time.perf_counter() - started,
+        }
         history.append(row)
         write_json(history_path, history)
         if row["validation_loss"] < best_value:
@@ -280,12 +387,16 @@ def train(
             model,
             DataLoader(test_dataset, batch_size=batch_size, shuffle=False, num_workers=0),
             device,
+            mean=mean,
+            std=std,
+            eps_u=eps_u,
+            eps_p=eps_p,
             max_batches=max_test_batches,
             microbatch_size=microbatch_size,
             progress_path=output_dir / "progress.json",
             phase="test_one_step",
         ),
-        "test_full_cycle_rollout": rollout_split(model, test_dataset, device, test_rollout_steps),
+        "test_full_cycle_rollout": rollout_split(model, test_dataset, device, test_rollout_steps, mean=mean, std=std),
     }
     write_json(output_dir / "summary.json", summary)
     return summary
